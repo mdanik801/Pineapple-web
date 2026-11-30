@@ -6,9 +6,16 @@ import { categoryHref } from "@/lib/slug";
 
 export const metadata: Metadata = { title: "Shop All" };
 
-export default async function Shop({ searchParams }: { searchParams: Promise<SP> }) {
+export default async function Shop({ searchParams }: { searchParams: Promise<SP & { category?: string }> }) {
   const sp = await searchParams;
-  if (sp.q) redirect(`/search?${new URLSearchParams(Object.entries(sp).filter(([, v]) => v) as [string, string][]).toString()}`);
+  if (sp.q) {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(sp)) {
+      if (!v) continue;
+      p.set(k === "category" ? "cat" : k, v);
+    }
+    redirect(`/search?${p.toString()}`);
+  }
   const cats = await getCategories();
   return (
     <div className="content-full w-full min-w-0 py-4 sm:py-6">

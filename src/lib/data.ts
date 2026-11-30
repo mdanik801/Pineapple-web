@@ -4,7 +4,15 @@ import { cache } from "react";
 import { db } from "./supabase";
 import { effectivePrice } from "./format";
 import { normalizeHeroBanners } from "./hero-banners";
-import { normalizeSearchQuery, tokenizeSearchQuery, escapeIlikeTerm, logSearchError } from "./search-utils";
+import {
+  normalizeSearchQuery,
+  tokenizeSearchQuery,
+  stripApostrophes,
+  compactSkuTerm,
+  escapeIlikeTerm,
+  quotePostgrestFilterValue,
+  logSearchError,
+} from "./search-utils";
 import { extractExplicitColorValue } from "./color";
 
 const SITE_CONTENT_REVALIDATE = 60;
@@ -60,15 +68,17 @@ const PRODUCT_COLS =
   "id,name,slug,sku,regular_price,sale_price,category_id,brand_id,featured_image,is_new_arrival,show_first,show_first_order,featured_added_at,created_at,brands(name),product_images(url,is_primary,display_order),product_variants(id,status,color,image_url,sku,size,attribute_summary,regular_price,sale_price,attributes)";
 
 const SEARCH_SUGGESTION_COLS =
-  "id,name,slug,sku,regular_price,sale_price,featured_image,brand_id,brands(name),product_variants(status,color,image_url,regular_price,sale_price,attributes,color_code,color_hex)";
+  "id,name,slug,sku,regular_price,sale_price,category_id,featured_image,brand_id,brands(name),categories(name),product_images(url,is_primary,display_order),product_variants(status,color,image_url,sku,regular_price,sale_price,attributes)";
 
 type RawProduct = {
   id: string; name: string; slug: string; sku?: string | null;
   regular_price: number; sale_price: number | null;
   category_id: string | null; featured_image: string | null; is_new_arrival: boolean | null;
   show_first?: boolean | null; show_first_order?: number | null;
+  created_at?: string | null;
   brand_id?: string | null;
   brands?: { name: string | null } | { name: string | null }[] | null;
+  categories?: { name: string | null } | { name: string | null }[] | null;
   product_images?: { url: string; is_primary: boolean | null; display_order: number | null }[];
   product_variants?: { id: string; status: string | null; color?: string | null; image_url?: string | null; sku?: string | null; size?: string | null; attribute_summary?: string | null; regular_price?: number | null; sale_price?: number | null; attributes?: Record<string, unknown> | null; color_code?: string | null; color_hex?: string | null }[];
 };
@@ -98,7 +108,7 @@ function pickImages(p: Pick<RawProduct, "featured_image" | "product_images">) {
   return [...new Set([primary, ...gallery.map((image) => image.url), featured].filter((url): url is string => !!url))];
 }
 
-function variantColorName(v: any): string | null {
+function variantColorName(v: { color?: string | null; attributes?: Record<string, unknown> | null } | null | undefined): string | null {
   const direct = typeof v?.color === "string" && v.color.trim() ? v.color.trim() : null;
   if (direct) return direct;
   const attrs = v?.attributes && typeof v.attributes === "object" ? v.attributes : null;
@@ -119,7 +129,7 @@ function swatchesOf(p: RawProduct) {
     const color = variantColorName(v);
     if (!color) continue;
     const img = validProductImage(v.image_url);
-    const value = extractExplicitColorValue(v?.attributes, (v as any)?.color_code || (v as any)?.color_hex || null);
+    const value = extractExplicitColorValue(v?.attributes, v?.color_code || v?.color_hex || null);
     const prev = seen.get(color);
     if (!prev) {
       seen.set(color, { color, image: img, value });
@@ -148,6 +158,13 @@ function brandNameOf(p: RawProduct): string | null {
   if (!b) return null;
   if (Array.isArray(b)) return b[0]?.name ?? null;
   return b.name ?? null;
+}
+
+function categoryNameOf(p: RawProduct): string | null {
+  const c = p.categories;
+  if (!c) return null;
+  if (Array.isArray(c)) return c[0]?.name ?? null;
+  return c.name ?? null;
 }
 
 
@@ -453,7 +470,20 @@ export async function listProducts(o: ListOpts = {}): Promise<{ products: Produc
     .is("deleted_at", null);
 
   if (o.categoryIds?.length) base = base.in("category_id", o.categoryIds);
-  if (qText) base = base.ilike("name", `%${escapeIlikeTerm(qText)}%`);
+  if (qText) {
+    const ranked = await fetchRankedSearchProductIds(qText, {
+      categoryIds: o.categoryIds,
+      collectionId: o.collectionId,
+    });
+    if (ranked) {
+      if (!ranked.ids.length) return { products: [], total: 0, pages: 1 };
+      base = base.in("id", ranked.ids);
+    } else {
+      const esc = escapeIlikeTerm(qText);
+      const val = quotePostgrestFilterValue(`%${esc}%`);
+      if (esc) base = base.or(`name.ilike.${val},sku.ilike.${val},slug.ilike.${val}`);
+    }
+  }
   if (o.min != null) base = base.gte("regular_price", o.min);
   if (o.max != null) base = base.lte("regular_price", o.max);
   if (o.flag === "new") base = base.eq("is_new_arrival", true);
@@ -581,13 +611,28 @@ export const getProductDetail = cache(async (slug: string) => {
     if (iErr) throw iErr;
     const avail = (variantId: string | null) =>
       (inv ?? []).filter((r) => r.variant_id === variantId).reduce((s, r) => s + Math.max(0, (r.current_stock || 0) - (r.reserved_stock || 0)), 0);
-    const variants: Variant[] = (vars ?? []).map((v: any) => {
+    type RawVariantRow = {
+      id: string;
+      sku: string;
+      size: string | null;
+      color: string | null;
+      regular_price: number | string;
+      sale_price: number | string | null;
+      image_url: string | null;
+      attribute_summary?: string | null;
+      attributes?: Record<string, unknown> | null;
+      color_code?: string | null;
+      color_hex?: string | null;
+    };
+    const variants: Variant[] = ((vars ?? []) as RawVariantRow[]).map((v) => {
       const colorName = variantColorName(v) || v.color || null;
       const colorValue = extractExplicitColorValue(v?.attributes, v?.color_code || v?.color_hex || null);
+      const reg = Number(v.regular_price);
+      const sale = v.sale_price == null ? null : Number(v.sale_price);
       return {
         id: v.id, sku: v.sku, size: v.size, color: colorName,
-        regular_price: Number(v.regular_price), sale_price: v.sale_price == null ? null : Number(v.sale_price),
-        price: effectivePrice(v.regular_price, v.sale_price),
+        regular_price: reg, sale_price: sale,
+        price: effectivePrice(reg, sale),
         image_url: validProductImage(v.image_url), stock: avail(v.id),
         color_value: colorValue,
         attributes: (v?.attributes && typeof v.attributes === "object") ? v.attributes : null,
@@ -693,7 +738,7 @@ export const inStockSet = unstable_cache(async (): Promise<Set<string>> => {
 // --- Fast search suggestions (lightweight, DB-filtered, bounded) -------------
 export type SearchSuggestion = {
   id: string; name: string; slug: string; sku: string | null; brand: string | null;
-  image: string | null; regular_price: number; sale_price: number | null; price: number;
+  category: string | null; image: string | null; regular_price: number; sale_price: number | null; price: number;
 };
 
 function toSuggestionCards(rows: RawProduct[]): SearchSuggestion[] {
@@ -706,6 +751,7 @@ function toSuggestionCards(rows: RawProduct[]): SearchSuggestion[] {
       slug: p.slug,
       sku: p.sku ?? null,
       brand: brandNameOf(p),
+      category: categoryNameOf(p),
       image: imgs[0] ?? null,
       regular_price: pricing.regular_price,
       sale_price: pricing.sale_price,
@@ -714,90 +760,99 @@ function toSuggestionCards(rows: RawProduct[]): SearchSuggestion[] {
   });
 }
 
-const searchSuggestionsCached = unstable_cache(async (query: string, limit: number): Promise<SearchSuggestion[]> => {
-  const normalizedQuery = normalizeSearchQuery(query);
-  if (!normalizedQuery) return [];
-  const tokens = tokenizeSearchQuery(normalizedQuery);
-  const effectiveTokens = (tokens.length ? tokens : [normalizedQuery.toLowerCase()]).slice(0, 2);
-  const safeLimit = Math.max(1, Math.min(12, limit || 8));
-
-  const base = () => db.from("products")
-    .select(SEARCH_SUGGESTION_COLS)
-    .eq("status", "published")
-    .is("deleted_at", null);
-
-  const queries: Promise<any>[] = [];
-  const escFull = escapeIlikeTerm(normalizedQuery);
-  if (escFull) {
-    queries.push(Promise.resolve(base().or(`name.ilike.%${escFull}%,sku.ilike.%${escFull}%,slug.ilike.%${escFull}%`).limit(30)));
-  }
-  for (const token of effectiveTokens) {
-    if (token === normalizedQuery.toLowerCase() && escFull) continue;
-    const esc = escapeIlikeTerm(token);
-    if (!esc) continue;
-    queries.push(Promise.resolve(base().or(`name.ilike.%${esc}%,sku.ilike.%${esc}%,slug.ilike.%${esc}%`).limit(24)));
-  }
+async function fetchRankedSearchProductIds(
+  query: string,
+  opts: { categoryIds?: string[]; collectionId?: string; limit?: number } = {},
+): Promise<{ ids: string[]; scores: Map<string, number> } | null> {
   try {
-    const t0 = effectiveTokens[0] ? escapeIlikeTerm(effectiveTokens[0]) : "";
-    if (t0) {
-      const [bRes, cRes] = await Promise.all([
-        db.from("brands").select("id").eq("status", "active").ilike("name", `%${t0}%`).limit(20),
-        db.from("categories").select("id").eq("status", "active").ilike("name", `%${t0}%`).limit(30),
-      ]);
-      const bIds = uniqStrings(((bRes.data ?? []) as any[]).map((b: any) => b.id)).slice(0, 20);
-      const cIds = uniqStrings(((cRes.data ?? []) as any[]).map((c: any) => c.id)).slice(0, 30);
-      if (bIds.length) queries.push(Promise.resolve(base().in("brand_id", bIds).limit(24)));
-      if (cIds.length) queries.push(Promise.resolve(base().in("category_id", cIds).limit(24)));
+    const { data, error } = await db.rpc("search_active_products", {
+      p_query: query,
+      p_category_ids: opts.categoryIds?.length ? opts.categoryIds : null,
+      p_collection_id: opts.collectionId || null,
+      p_limit: opts.limit ?? null,
+    });
+    if (error || !Array.isArray(data)) {
+      if (error) logSearchError("rpc.search_active_products", error, { query });
+      return null;
     }
-  } catch {}
+    const ids: string[] = [];
+    const scores = new Map<string, number>();
+    for (const row of data as { id?: string; relevance_score?: number }[]) {
+      if (row?.id && !scores.has(row.id)) {
+        ids.push(row.id);
+        scores.set(row.id, Number(row.relevance_score) || 0);
+      }
+    }
+    return { ids, scores };
+  } catch (e) {
+    logSearchError("rpc.search_active_products.exception", e, { query });
+    return null;
+  }
+}
 
-  if (!queries.length) return [];
-  const settled = await Promise.allSettled(queries);
-  const rows: RawProduct[] = [];
-  const seen = new Set<string>();
-  for (const st of settled) {
-    if (st.status !== "fulfilled") continue;
-    const { data, error } = st.value || {};
-    if (error || !Array.isArray(data)) continue;
-    for (const r of data as unknown as RawProduct[]) {
-      if (!r?.id || seen.has(r.id)) continue;
-      seen.add(r.id);
-      rows.push(r);
+async function fetchProductsOrderedByIds(ids: string[], selectCols: string): Promise<RawProduct[]> {
+  if (!ids.length) return [];
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    chunks.push(ids.slice(i, i + 200));
+  }
+  const results = await Promise.all(
+    chunks.map((chunk) =>
+      db
+        .from("products")
+        .select(selectCols)
+        .eq("status", "published")
+        .is("deleted_at", null)
+        .in("id", chunk),
+    ),
+  );
+  const byId = new Map<string, RawProduct>();
+  for (const res of results) {
+    if (res.error) throw res.error;
+    for (const r of (res.data ?? []) as unknown as RawProduct[]) {
+      if (r?.id) byId.set(r.id, r);
     }
   }
-  if (!rows.length) return [];
+  return ids.map((id) => byId.get(id)).filter((r): r is RawProduct => !!r);
+}
 
-  const ql = normalizedQuery.toLowerCase();
-  const score = (r: RawProduct) => {
-    const name = (r.name || "").toLowerCase();
-    const sku = (r.sku || "").toLowerCase();
-    const brand = (brandNameOf(r) || "").toLowerCase();
-    let sc = 0;
-    for (const t of effectiveTokens) {
-      const tl = t.toLowerCase();
-      if (name === tl) sc += 120; else if (name.startsWith(tl)) sc += 80; else if (name.includes(tl)) sc += 50;
-      if (sku === tl) sc += 120; else if (sku.startsWith(tl)) sc += 90; else if (sku.includes(tl)) sc += 60;
-      if (brand.includes(tl)) sc += 25;
+const searchSuggestionsCached = unstable_cache(
+  async (query: string, limit: number, categoryIdsKey: string): Promise<SearchSuggestion[]> => {
+    const normalizedQuery = normalizeSearchQuery(query);
+    if (!normalizedQuery) return [];
+    const safeLimit = Math.max(1, Math.min(12, limit || 8));
+    const categoryIds = categoryIdsKey ? categoryIdsKey.split(",").filter(Boolean) : undefined;
+
+    // Primary fast path: PostgreSQL trigram-indexed RPC across name, SKU, variant SKU, category & brand
+    const ranked = await fetchRankedSearchProductIds(normalizedQuery, {
+      categoryIds,
+      limit: safeLimit,
+    });
+    if (ranked) {
+      if (!ranked.ids.length) return [];
+      const rows = await fetchProductsOrderedByIds(ranked.ids, SEARCH_SUGGESTION_COLS);
+      return toSuggestionCards(rows.slice(0, safeLimit));
     }
-    if (name.includes(ql)) sc += 20;
-    return sc;
-  };
 
-  const matched = rows.filter((row) => {
-    const hay = `${row.name || ""} ${row.slug || ""} ${row.sku || ""} ${brandNameOf(row) || ""}`.toLowerCase();
-    return effectiveTokens.every((t) => hay.includes(t.toLowerCase()));
-  });
-  const poolRows = matched.length ? matched : rows;
-  poolRows.sort((a, b) => score(b) - score(a) || (a.name || "").localeCompare(b.name || ""));
-  return toSuggestionCards(poolRows.slice(0, safeLimit));
-}, ["search-suggestions-v2"], { revalidate: 45, tags: ["site-content"] });
+    // Fallback path when RPC is unavailable: use unified context & candidate matcher
+    const tokens = tokenizeSearchQuery(normalizedQuery);
+    const effectiveTokens = (tokens.length ? tokens : [normalizedQuery.toLowerCase()]).slice(0, 6);
+    const candidates = await fetchSearchCandidatesFallback(normalizedQuery, effectiveTokens, categoryIds);
+    return toSuggestionCards(candidates.slice(0, safeLimit));
+  },
+  ["search-suggestions-v3"],
+  { revalidate: 30, tags: ["site-content"] },
+);
 
-export async function searchSuggestions(opts: { q: string; limit?: number }): Promise<SearchResult & { suggestions: SearchSuggestion[] }> {
+export async function searchSuggestions(opts: {
+  q: string; limit?: number; categoryIds?: string[];
+}): Promise<SearchResult & { suggestions: SearchSuggestion[] }> {
   const query = normalizeSearchQuery(opts.q);
   const limit = Math.max(1, Math.min(12, opts.limit ?? 8));
+  const categoryIdsKey = (opts.categoryIds ?? []).filter(Boolean).sort().join(",");
   if (!query) return { products: [], total: 0, pages: 1, error: null, query, unavailable: false, suggestions: [] };
   try {
-    const suggestions = await searchSuggestionsCached(query.toLowerCase(), limit);
+    const suggestions = await searchSuggestionsCached(query.toLowerCase(), limit, categoryIdsKey);
     return { products: [], total: suggestions.length, pages: 1, error: null, query, unavailable: false, suggestions };
   } catch (e) {
     logSearchError("searchSuggestions", e, { query });
@@ -834,26 +889,59 @@ async function resolveSearchContext(tokens: string[]): Promise<SearchCtx> {
     map.set(token, set);
   };
 
+  let allActiveCats: Category[] = [];
+  try {
+    allActiveCats = await getCategories();
+  } catch {
+    allActiveCats = [];
+  }
+
+  // Build full ancestor path names for every active category (so "Men's Fashion" matches child "Slim Fit Jeans")
+  const catById = new Map(allActiveCats.map((c) => [c.id, c]));
+  for (const c of allActiveCats) {
+    const names: string[] = [];
+    let cur: Category | undefined = c;
+    let depth = 0;
+    while (cur && depth < 6) {
+      names.push(cur.name);
+      cur = cur.parent_id ? catById.get(cur.parent_id) : undefined;
+      depth++;
+    }
+    catNameById.set(c.id, names.join(" "));
+  }
+
   await Promise.all(tokens.map(async (token) => {
     const esc = escapeIlikeTerm(token);
     if (!esc) return;
+    const tokNoApos = stripApostrophes(token.toLowerCase());
+    const tokCompact = compactSkuTerm(token.toLowerCase());
+
+    // Match active categories & expand to all descendant category IDs
+    const matchedCatIds: string[] = [];
+    for (const c of allActiveCats) {
+      const cname = c.name.toLowerCase();
+      if (cname.includes(token.toLowerCase()) || (tokNoApos && stripApostrophes(cname).includes(tokNoApos))) {
+        matchedCatIds.push(...descendantIds(allActiveCats, c.id));
+      }
+    }
+    if (matchedCatIds.length) add(catIdsByToken, token, uniqStrings(matchedCatIds));
+
     try {
-      const [brandsRes, catsRes, variantsRes] = await Promise.all([
-        db.from("brands").select("id,name").eq("status", "active").ilike("name", `%${esc}%`).limit(40),
-        db.from("categories").select("id,name").eq("status", "active").ilike("name", `%${esc}%`).limit(60),
-        db.from("product_variants").select("product_id,sku").eq("status", "active").ilike("sku", `%${esc}%`).limit(120),
+      const [brandsRes, variantsRes] = await Promise.all([
+        db.from("brands").select("id,name").eq("status", "active").ilike("name", `%${esc}%`).limit(60),
+        db.from("product_variants").select("product_id,sku").eq("status", "active").ilike("sku", `%${esc}%`).limit(250),
       ]);
       if (!brandsRes.error) {
-        const rows = (brandsRes.data ?? []) as any[];
+        const rows = (brandsRes.data ?? []) as { id?: string | null; name?: string | null }[];
         add(brandIdsByToken, token, uniqStrings(rows.map((b) => b.id)));
         for (const b of rows) if (b?.id && b?.name) brandNameById.set(String(b.id), String(b.name));
       }
-      if (!catsRes.error) {
-        const rows = (catsRes.data ?? []) as any[];
-        add(catIdsByToken, token, uniqStrings(rows.map((c) => c.id)));
-        for (const c of rows) if (c?.id && c?.name) catNameById.set(String(c.id), String(c.name));
+      if (!variantsRes.error) {
+        add(variantProductIdsByToken, token, uniqStrings(((variantsRes.data ?? []) as { product_id?: string | null }[]).map((v) => v.product_id)));
+      } else if (tokCompact && tokCompact !== token.toLowerCase()) {
+        const vCompactRes = await db.from("product_variants").select("product_id").eq("status", "active").ilike("sku", `%${escapeIlikeTerm(tokCompact)}%`).limit(120);
+        if (!vCompactRes.error) add(variantProductIdsByToken, token, uniqStrings(((vCompactRes.data ?? []) as { product_id?: string | null }[]).map((v) => v.product_id)));
       }
-      if (!variantsRes.error) add(variantProductIdsByToken, token, uniqStrings((variantsRes.data ?? []).map((v: any) => v.product_id)));
     } catch (e) {
       logSearchError("resolveSearchContext.token", e, { token });
     }
@@ -864,21 +952,29 @@ async function resolveSearchContext(tokens: string[]): Promise<SearchCtx> {
 
 function productHay(row: RawProduct, ctx: SearchCtx) {
   const brand = brandNameOf(row) || (row.brand_id ? ctx.brandNameById.get(row.brand_id) : "") || "";
-  const catName = (row.category_id && ctx.catNameById.get(row.category_id)) || "";
-  const vtxt = (row.product_variants ?? []).map((v) => String(v.sku || "")).join(" ");
-  return [row.name || "", row.slug || "", row.sku || "", brand, catName, vtxt].join(" ").toLowerCase();
+  const catName = (row.category_id && ctx.catNameById.get(row.category_id)) || categoryNameOf(row) || "";
+  const vtxt = (row.product_variants ?? [])
+    .filter((v) => v.status === "active")
+    .map((v) => String(v.sku || ""))
+    .join(" ");
+  const raw = [row.name || "", row.slug || "", row.sku || "", brand, catName, vtxt].join(" ").toLowerCase();
+  return `${raw} ${stripApostrophes(raw)} ${compactSkuTerm(row.sku || "")} ${compactSkuTerm(vtxt)}`;
 }
 
 function tokenMatchesRow(row: RawProduct, token: string, hay: string, ctx: SearchCtx) {
   const t = token.toLowerCase();
   if (!t) return true;
-  if (hay.includes(t)) return true; // partial, case-insensitive (name/sku/slug/brand/category/variant sku text)
+  if (hay.includes(t)) return true;
+  const noApos = stripApostrophes(t);
+  if (noApos && hay.includes(noApos)) return true;
+  const compact = compactSkuTerm(t);
+  if (compact && hay.includes(compact)) return true;
   const bset = ctx.brandIdsByToken.get(token);
-  if (bset && row.brand_id && bset.has(row.brand_id)) return true; // brand name match
+  if (bset && row.brand_id && bset.has(row.brand_id)) return true;
   const cset = ctx.catIdsByToken.get(token);
-  if (cset && row.category_id && cset.has(row.category_id)) return true; // category name match
+  if (cset && row.category_id && cset.has(row.category_id)) return true;
   const vset = ctx.variantProductIdsByToken.get(token);
-  if (vset && vset.has(row.id)) return true; // variant SKU match
+  if (vset && vset.has(row.id)) return true;
   return false;
 }
 
@@ -886,14 +982,18 @@ function scoreSearchHit(row: RawProduct, tokens: string[], ctx: SearchCtx) {
   const name = (row.name || "").toLowerCase();
   const sku = (row.sku || "").toLowerCase();
   const brand = (brandNameOf(row) || (row.brand_id ? ctx.brandNameById.get(row.brand_id) : "") || "").toLowerCase();
-  const catName = ((row.category_id && ctx.catNameById.get(row.category_id)) || "").toLowerCase();
-  const vtxt = (row.product_variants ?? []).map((v) => String(v.sku || "")).join(" ").toLowerCase();
+  const catName = ((row.category_id && ctx.catNameById.get(row.category_id)) || categoryNameOf(row) || "").toLowerCase();
+  const vtxt = (row.product_variants ?? [])
+    .filter((v) => v.status === "active")
+    .map((v) => String(v.sku || ""))
+    .join(" ")
+    .toLowerCase();
   let score = 0;
   for (const tRaw of tokens) {
     const t = tRaw.toLowerCase();
     if (!t) continue;
     if (name === t) score += 140; else if (name.startsWith(t)) score += 90; else if (name.includes(t)) score += 55;
-    if (sku === t) score += 150; else if (sku.startsWith(t)) score += 110; else if (sku.includes(t)) score += 80;
+    if (sku === t) score += 160; else if (sku.startsWith(t)) score += 110; else if (sku.includes(t)) score += 80;
     if (brand === t) score += 80; else if (brand.startsWith(t)) score += 55; else if (brand.includes(t)) score += 35;
     if (catName === t) score += 80; else if (catName.startsWith(t)) score += 55; else if (catName.includes(t)) score += 35;
     if (vtxt === t) score += 70; else if (vtxt.startsWith(t)) score += 45; else if (vtxt.includes(t)) score += 25;
@@ -901,51 +1001,43 @@ function scoreSearchHit(row: RawProduct, tokens: string[], ctx: SearchCtx) {
   return score;
 }
 
-const fetchSearchCandidates = cache(async (query: string, tokensKey: string, categoryKey: string, collectionId: string) => {
-  const normalizedQuery = normalizeSearchQuery(query);
-  const tokens = tokensKey ? tokensKey.split("\u0001").filter(Boolean) : [];
-  const categoryIds = categoryKey ? categoryKey.split(",").filter(Boolean) : [];
-  const opts = { categoryIds: categoryIds.length ? categoryIds : undefined, collectionId: collectionId || undefined };
-  if (!normalizedQuery || !tokens.length) return [] as RawProduct[];
-
-  // Safe core select/filters only (avoid schema-dependent optional columns causing query failures)
-  const selects = PRODUCT_COLS;
+async function fetchSearchCandidatesFallback(
+  normalizedQuery: string,
+  tokens: string[],
+  categoryIds?: string[],
+  collectionId?: string,
+): Promise<RawProduct[]> {
+  const effectiveTokens = tokens.slice(0, 6);
+  const ctx = await resolveSearchContext(effectiveTokens);
   const base = () => {
-    let q = db.from("products").select(selects).eq("status", "published").is("deleted_at", null);
-    if (opts.categoryIds?.length) q = q.in("category_id", opts.categoryIds);
-    if (opts.collectionId) q = q.eq("collection_id", opts.collectionId);
+    let q = db.from("products").select(PRODUCT_COLS).eq("status", "published").is("deleted_at", null);
+    if (categoryIds?.length) q = q.in("category_id", categoryIds);
+    if (collectionId) q = q.eq("collection_id", collectionId);
     return q;
   };
 
-  const effectiveTokens = tokens.slice(0, 2); // cap token fanout for performance on slow/mobile networks
-  const ctx = await resolveSearchContext(effectiveTokens);
-  const queries: Promise<any>[] = [];
-  const perQueryLimit = 60; // bounded candidate fetch; pagination/ranking applied after DB-filtered candidate retrieval
+  const queries: Promise<{ data: unknown[] | null; error: unknown }>[] = [];
+  const perQueryLimit = 250;
 
-  // DB-level partial, case-insensitive OR matching across core searchable fields (per token)
   for (const token of effectiveTokens) {
     const esc = escapeIlikeTerm(token);
     if (!esc) continue;
-    queries.push(Promise.resolve(base().or([
-      `name.ilike.%${esc}%`,
-      `sku.ilike.%${esc}%`,
-      `slug.ilike.%${esc}%`,
-    ].join(",")).limit(perQueryLimit)));
+    const val = quotePostgrestFilterValue(`%${esc}%`);
+    queries.push(Promise.resolve(base().or(`name.ilike.${val},sku.ilike.${val},slug.ilike.${val}`).limit(perQueryLimit)));
   }
 
-  // Full normalized query phrase for stronger exact/phrase relevance
   const escFull = escapeIlikeTerm(normalizedQuery);
   if (escFull) {
-    queries.push(Promise.resolve(base().or(`name.ilike.%${escFull}%,sku.ilike.%${escFull}%,slug.ilike.%${escFull}%`).limit(perQueryLimit)));
+    const valFull = quotePostgrestFilterValue(`%${escFull}%`);
+    queries.push(Promise.resolve(base().or(`name.ilike.${valFull},sku.ilike.${valFull},slug.ilike.${valFull}`).limit(perQueryLimit)));
   }
 
-  // Related-field matches (OR across supported field types): brand name, category name, variant SKU
   const allBrandIds = uniqStrings([...ctx.brandIdsByToken.values()].flatMap((s) => [...s]));
   const allCatIds = uniqStrings([...ctx.catIdsByToken.values()].flatMap((s) => [...s]));
   const allVariantProductIds = uniqStrings([...ctx.variantProductIdsByToken.values()].flatMap((s) => [...s]));
-  if (allBrandIds.length) queries.push(Promise.resolve(base().in("brand_id", allBrandIds.slice(0, 60)).limit(perQueryLimit)));
-  if (allCatIds.length) queries.push(Promise.resolve(base().in("category_id", allCatIds.slice(0, 80)).limit(perQueryLimit)));
-  if (allVariantProductIds.length) queries.push(Promise.resolve(base().in("id", allVariantProductIds.slice(0, 80)).limit(perQueryLimit)));
+  if (allBrandIds.length) queries.push(Promise.resolve(base().in("brand_id", allBrandIds.slice(0, 100)).limit(perQueryLimit)));
+  if (allCatIds.length) queries.push(Promise.resolve(base().in("category_id", allCatIds.slice(0, 100)).limit(perQueryLimit)));
+  if (allVariantProductIds.length) queries.push(Promise.resolve(base().in("id", allVariantProductIds.slice(0, 150)).limit(perQueryLimit)));
   if (isUuidLike(normalizedQuery)) queries.push(Promise.resolve(base().eq("id", normalizedQuery).limit(5)));
 
   const settled = await Promise.allSettled(queries);
@@ -966,7 +1058,6 @@ const fetchSearchCandidates = cache(async (query: string, tokensKey: string, cat
   }
   if (!hadSuccess && lastErr) throw lastErr;
 
-  // Each token must match at least one supported field (OR across fields/types); supports partial & multi-word combos
   const matched = rows.filter((row) => {
     const hay = productHay(row, ctx);
     return effectiveTokens.every((t) => tokenMatchesRow(row, t, hay, ctx));
@@ -976,6 +1067,26 @@ const fetchSearchCandidates = cache(async (query: string, tokensKey: string, cat
     .map((r) => ({ r, score: scoreSearchHit(r, effectiveTokens, ctx) }))
     .sort((a, b) => b.score - a.score || (a.r.name || "").localeCompare(b.r.name || ""))
     .map((x) => x.r);
+}
+
+const fetchSearchCandidates = cache(async (query: string, tokensKey: string, categoryKey: string, collectionId: string) => {
+  const normalizedQuery = normalizeSearchQuery(query);
+  const tokens = tokensKey ? tokensKey.split("\u0001").filter(Boolean) : [];
+  const categoryIds = categoryKey ? categoryKey.split(",").filter(Boolean) : undefined;
+  const colId = collectionId || undefined;
+  if (!normalizedQuery || !tokens.length) return [] as RawProduct[];
+
+  // Primary path: unified indexed PostgreSQL RPC (accurate across full catalog without arbitrary 60-item cap)
+  const ranked = await fetchRankedSearchProductIds(normalizedQuery, {
+    categoryIds,
+    collectionId: colId,
+  });
+  if (ranked) {
+    if (!ranked.ids.length) return [] as RawProduct[];
+    return await fetchProductsOrderedByIds(ranked.ids, PRODUCT_COLS);
+  }
+
+  return await fetchSearchCandidatesFallback(normalizedQuery, tokens, categoryIds, colId);
 });
 
 export type SearchFacetResult = {
@@ -1012,9 +1123,6 @@ function matchesSearchCandidateFilters(r: RawProduct, opts: { categoryIds?: stri
 }
 
 function computeSearchFacets(candidates: RawProduct[], opts: { categoryIds?: string[]; avail?: "in" | "out"; min?: number; max?: number; size?: string }, stock: Set<string>): SearchFacetResult {
-  // Category counts: query + other applicable filters (avail/price/size), excluding category restriction.
-  // Availability counts: query + other applicable filters (category/price/size), excluding availability.
-  // Max price: highest effective selling price for query + other applicable filters (category/avail/size), excluding price range.
   const byCategory = new Map<string, number>();
   let inStockCount = 0;
   let outStockCount = 0;
@@ -1052,42 +1160,34 @@ export async function searchProductsUniversal(opts: {
     const effectiveTokens = tokens.length ? tokens : [query.toLowerCase()];
     if (!effectiveTokens.length) return { products: [], total: 0, pages: 1, error: null, query, unavailable: false, facets: emptyFacets };
 
-    // Base candidates for query context (all categories) fetched once; derive facet counts (ignoring each dimension where needed) + filtered results.
     const baseCandidates = await fetchSearchCandidates(
       query,
       effectiveTokens.join("\u0001"),
       "",
-      opts.collectionId || ""
+      opts.collectionId || "",
     );
 
     const stockRaw = await inStockSet();
     const stock = stockRaw instanceof Set ? stockRaw : new Set<string>(Array.isArray(stockRaw) ? (stockRaw as string[]) : []);
     const facets = computeSearchFacets(baseCandidates, opts, stock);
 
-    let candidates = baseCandidates.filter((r) => matchesSearchCandidateFilters(r, opts, stock));
+    const candidates = baseCandidates.filter((r) => matchesSearchCandidateFilters(r, opts, stock));
 
-    const sortCandidates = (arr: RawProduct[]) => {
-      const byExisting = (a: RawProduct, b: RawProduct) => {
-        const ap = effectiveSellingPriceNum(a);
-        const bp = effectiveSellingPriceNum(b);
-        if (opts.sort === "price-asc") return ap - bp;
-        if (opts.sort === "price-desc") return bp - ap;
-        if (opts.sort === "name") return (a.name || "").localeCompare(b.name || "");
-        return 0; // preserve relevance order from fetchSearchCandidates for default search
-      };
-      return arr.sort((a, b) => {
-        const sf = (b.show_first ? 1 : 0) - (a.show_first ? 1 : 0);
-        if (sf !== 0) return sf;
-        const so = (Number(b.show_first_order) || 0) - (Number(a.show_first_order) || 0);
-        if (so !== 0) return so;
-        return byExisting(a, b);
-      });
-    };
-    sortCandidates(candidates);
+    if (opts.sort === "price-asc") {
+      candidates.sort((a, b) => effectiveSellingPriceNum(a) - effectiveSellingPriceNum(b));
+    } else if (opts.sort === "price-desc") {
+      candidates.sort((a, b) => effectiveSellingPriceNum(b) - effectiveSellingPriceNum(a));
+    } else if (opts.sort === "name") {
+      candidates.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    } else if (opts.sort === "new") {
+      candidates.sort((a, b) => (Date.parse(b.created_at || "") || 0) - (Date.parse(a.created_at || "") || 0));
+    }
+    // Default ("rel"): preserve exact relevance ranking from fetchSearchCandidates
 
     const total = candidates.length;
     const pages = Math.max(1, Math.ceil(total / limit));
-    const from = (page - 1) * limit;
+    const safePage = Math.min(page, pages);
+    const from = (safePage - 1) * limit;
     const pageRows = candidates.slice(from, from + limit);
     const products = await toCards(pageRows);
     return { products, total, pages, error: null, query, unavailable: false, facets };
@@ -1104,7 +1204,7 @@ export async function searchFacets(term: string, opts: { categoryIds?: string[];
   if (!q) return empty;
   try {
     const tokens = tokenizeSearchQuery(q);
-    const effectiveTokens = (tokens.length ? tokens : [q.toLowerCase()]).slice(0, 2);
+    const effectiveTokens = (tokens.length ? tokens : [q.toLowerCase()]).slice(0, 6);
     const candidates = await fetchSearchCandidates(q, effectiveTokens.join("\u0001"), "", "");
     const stockRaw = await inStockSet();
     const stock = stockRaw instanceof Set ? stockRaw : new Set<string>(Array.isArray(stockRaw) ? (stockRaw as string[]) : []);
@@ -1122,6 +1222,7 @@ export async function searchCollections(term: string): Promise<CollectionLite[]>
   if (!q) return [];
   try {
     const t = escapeIlikeTerm(q);
+    if (!t) return [];
     const { data, error } = await db.from("collections").select("id,name,slug,description,image_url")
       .eq("status", "active").ilike("name", `%${t}%`).order("name").limit(60);
     if (error) throw error;

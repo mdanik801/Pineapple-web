@@ -1,15 +1,16 @@
 "use client";
 import Link from "next/link";
-import { useState, useRef, useEffect, useMemo } from "react";
-import { useRouter } from "next/navigation";
-import { Search, Heart, ShoppingBag, User, Phone, ChevronDown, AlertTriangle, RotateCcw, TrendingUp } from "lucide-react";
+import { useState, useRef, useEffect, useMemo, useId } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { Search, X, Heart, ShoppingBag, User, Phone, ChevronDown, AlertTriangle, RotateCcw, TrendingUp, Loader2 } from "lucide-react";
 import { categoryHref } from "@/lib/slug";
 import { useStore, useMounted } from "@/lib/store";
-import { searchProductSuggestions, getSuggestedProducts } from "@/actions/catalog";
-import type { SearchSuggestion } from "@/lib/data";
+import { getSuggestedProducts } from "@/actions/catalog";
 import type { ProductCardData } from "@/lib/data";
 import { normalizeSearchQuery } from "@/lib/search-utils";
 import { money } from "@/lib/format";
+import { useProductAutocomplete } from "@/hooks/useProductAutocomplete";
+import HighlightMatch from "./HighlightMatch";
 import SmartImage from "./SmartImage";
 import SearchModal from "./SearchModal";
 
@@ -88,38 +89,65 @@ export default function HeaderActions({
   variant = "default",
 }: HeaderActionsProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const mounted = useMounted();
+  const listboxId = useId();
   const [open, setOpen] = useState(false);
-  const [catOpen, setCatOpen] = useState(false);
+  const [catOpenPath, setCatOpenPath] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<CategoryItem | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchFocused, setSearchFocused] = useState(false);
-  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [suggestionsOpenPath, setSuggestionsOpenPath] = useState<string | null>(null);
   const [suggestedProducts, setSuggestedProducts] = useState<ProductCardData[]>([]);
   const [suggestedLoading, setSuggestedLoading] = useState(false);
   const [suggestedLoaded, setSuggestedLoaded] = useState(false);
-  const [acItems, setAcItems] = useState<SearchSuggestion[]>([]);
-  const [acLoading, setAcLoading] = useState(false);
-  const [acError, setAcError] = useState<string | null>(null);
-  const [acRetryTick, setAcRetryTick] = useState(0);
   const catRef = useRef<HTMLDivElement>(null);
   const searchWrapRef = useRef<HTMLDivElement>(null);
-  const acReqId = useRef(0);
-  const acLastKey = useRef("");
-  const searchTerm = normalizeSearchQuery(searchQuery);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const optionRefs = useRef<(HTMLAnchorElement | null)[]>([]);
+
+  const catOpen = catOpenPath === pathname;
+  const suggestionsOpen = suggestionsOpenPath === pathname;
+  const setCatOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    setCatOpenPath((prev) => {
+      const cur = prev === pathname;
+      const val = typeof next === "function" ? next(cur) : next;
+      return val ? pathname : null;
+    });
+  };
+  const setSuggestionsOpen = (next: boolean) => {
+    setSuggestionsOpenPath(next ? pathname : null);
+  };
+
+  const {
+    term: searchTerm,
+    items: acItems,
+    loading: acLoading,
+    error: acError,
+    ready: acReady,
+    activeIndex,
+    setActiveIndex,
+    retry: retryAc,
+    reset: resetAc,
+  } = useProductAutocomplete({
+    query: searchQuery,
+    categorySlug: selectedCategory?.slug ?? null,
+    limit: 6,
+    debounceMs: 280,
+    enabled: variant !== "mobileCart",
+  });
 
   const phrases = useMemo(() => {
     if (popular && popular.length > 0) {
       const formatted = popular.slice(0, 5).map((p) => `Search "${p}"...`);
-      return [...formatted, "Search products...", "Search new arrivals..."];
+      return [...formatted, "Search products...", "Search SKU or category..."];
     }
     return [
       "Search products...",
       "Search panjabi...",
-      "Search premium shirts...",
-      "Search denim pants...",
-      "Search polo t-shirts...",
-      "Search new arrivals...",
+      "Search shirts or pants...",
+      "Search denim jeans...",
+      "Search by SKU...",
+      "Search categories...",
     ];
   }, [popular]);
 
@@ -133,7 +161,7 @@ export default function HeaderActions({
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       if (catRef.current && !catRef.current.contains(e.target as Node)) {
-        setCatOpen(false);
+        setCatOpenPath(null);
       }
     }
     if (catOpen) {
@@ -148,12 +176,14 @@ export default function HeaderActions({
   useEffect(() => {
     function onDoc(e: MouseEvent | TouchEvent) {
       if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
-        setSuggestionsOpen(false);
-        setSearchFocused(false);
+        setSuggestionsOpenPath(null);
       }
     }
     function onEsc(e: KeyboardEvent) {
-      if (e.key === "Escape") { setSuggestionsOpen(false); setSearchFocused(false); }
+      if (e.key === "Escape") {
+        setSuggestionsOpenPath(null);
+        setCatOpenPath(null);
+      }
     }
     document.addEventListener("mousedown", onDoc);
     document.addEventListener("touchstart", onDoc, { passive: true });
@@ -165,69 +195,78 @@ export default function HeaderActions({
     };
   }, []);
 
-  const loadSuggested = async () => {
-    if (suggestedLoading) return;
+  const ensureSuggestedLoaded = () => {
+    if (suggestedLoaded || suggestedLoading) return;
     setSuggestedLoading(true);
-    try {
-      const p = await getSuggestedProducts(6);
-      setSuggestedProducts(Array.isArray(p) ? p.slice(0, 6) : []);
-    } catch {
-      setSuggestedProducts([]);
-    } finally {
-      setSuggestedLoading(false);
-      setSuggestedLoaded(true);
+    getSuggestedProducts(6)
+      .then((p) => { setSuggestedProducts(Array.isArray(p) ? p.slice(0, 6) : []); })
+      .catch(() => { setSuggestedProducts([]); })
+      .finally(() => { setSuggestedLoading(false); setSuggestedLoaded(true); });
+  };
+
+  // Keep keyboard-selected item visible inside scrollable dropdown
+  useEffect(() => {
+    if (activeIndex >= 0 && optionRefs.current[activeIndex]) {
+      optionRefs.current[activeIndex]?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIndex]);
+
+  const closeSuggestions = () => {
+    setSuggestionsOpenPath(null);
+    setActiveIndex(-1);
+  };
+
+  const navProducts = searchTerm ? acItems : suggestedProducts;
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      if (suggestionsOpen) {
+        e.preventDefault();
+        closeSuggestions();
+      }
+      return;
+    }
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (!suggestionsOpen) setSuggestionsOpen(true);
+      if (navProducts.length > 0) {
+        setActiveIndex((prev) => (prev + 1 >= navProducts.length ? 0 : prev + 1));
+      }
+      return;
+    }
+
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!suggestionsOpen) setSuggestionsOpen(true);
+      if (navProducts.length > 0) {
+        setActiveIndex((prev) => (prev <= 0 ? navProducts.length - 1 : prev - 1));
+      }
+      return;
+    }
+
+    if (e.key === "Enter" && activeIndex >= 0 && navProducts[activeIndex]) {
+      e.preventDefault();
+      const chosen = navProducts[activeIndex];
+      closeSuggestions();
+      router.push(`/product/${chosen.slug}`);
     }
   };
 
-  useEffect(() => {
-    if (suggestionsOpen && !suggestedLoaded) loadSuggested();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [suggestionsOpen]);
-
-  // Debounced character-based autocomplete (lightweight suggestions, DB-filtered/cached)
-  useEffect(() => {
-    if (!searchTerm) {
-      setAcLoading(false);
-      setAcError(null);
-      setAcItems([]);
-      acLastKey.current = "";
-      return;
-    }
-    const currentId = ++acReqId.current;
-    const key = `${searchTerm}|6`;
-    if (key === acLastKey.current) return; // avoid duplicate request for identical query
-    setAcLoading(true);
-    setAcError(null);
-    const t = setTimeout(async () => {
-      try {
-        const out = await searchProductSuggestions(searchTerm, 6);
-        if (currentId !== acReqId.current) return; // ignore stale/outdated responses
-        acLastKey.current = key;
-        setAcItems(out.items || []);
-        setAcError(out.error || null);
-      } catch {
-        if (currentId !== acReqId.current) return;
-        setAcItems([]);
-        setAcError("Search is temporarily unavailable. Please try again.");
-      } finally {
-        if (currentId === acReqId.current) setAcLoading(false);
-      }
-    }, 250);
-    return () => clearTimeout(t);
-  }, [searchTerm, acRetryTick]);
-
-  const closeSuggestions = () => { setSuggestionsOpen(false); setSearchFocused(false); };
-
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    const term = searchQuery.replace(/\s+/g, " ").trim().slice(0, 120);
+    if (activeIndex >= 0 && navProducts[activeIndex]) {
+      const chosen = navProducts[activeIndex];
+      closeSuggestions();
+      router.push(`/product/${chosen.slug}`);
+      return;
+    }
+    const term = normalizeSearchQuery(searchQuery);
     if (term) {
       closeSuggestions();
-      if (selectedCategory) {
-        router.push(`/shop?category=${selectedCategory.slug}&q=${encodeURIComponent(term)}`);
-      } else {
-        router.push(`/search?q=${encodeURIComponent(term)}`);
-      }
+      const params = new URLSearchParams({ q: term });
+      if (selectedCategory) params.set("cat", selectedCategory.slug);
+      router.push(`/search?${params.toString()}`);
     } else if (selectedCategory) {
       closeSuggestions();
       router.push(categoryHref(selectedCategory.slug));
@@ -241,15 +280,20 @@ export default function HeaderActions({
     if (!term) return;
     setSearchQuery(term);
     closeSuggestions();
-    router.push(`/search?q=${encodeURIComponent(term)}`);
+    const params = new URLSearchParams({ q: term });
+    if (selectedCategory) params.set("cat", selectedCategory.slug);
+    router.push(`/search?${params.toString()}`);
   };
 
   const phoneClean = supportPhone.replace(/[^0-9+]/g, "");
+  const activeOptionId = activeIndex >= 0 && navProducts[activeIndex] ? `${listboxId}-opt-${activeIndex}` : undefined;
 
   return (
     <>
-      {/* Desktop & Tablet Center: Pill Search Bar + Autocomplete */}
-      <div className="hidden min-w-0 flex-1 items-center justify-center px-3 md:flex md:px-4 lg:px-6 xl:px-8">
+      {variant !== "mobileCart" && (
+        <>
+          {/* Desktop & Tablet Center: Pill Search Bar + Autocomplete */}
+          <div className="hidden min-w-0 flex-1 items-center justify-center px-3 md:flex md:px-4 lg:px-6 xl:px-8">
         <div
           ref={searchWrapRef}
           className="relative w-full min-w-0 max-w-full md:max-w-[clamp(26rem,46vw,40rem)] lg:max-w-[clamp(30rem,48vw,48rem)] xl:max-w-[clamp(34rem,50vw,56rem)] 2xl:max-w-[clamp(38rem,52vw,64rem)]"
@@ -261,16 +305,43 @@ export default function HeaderActions({
           >
             {/* Text Input with Dynamic Typing Placeholder */}
             <input
+              ref={inputRef}
               type="search"
-              value={searchQuery}
-              onChange={(e) => { setSearchQuery(e.target.value); setSuggestionsOpen(true); }}
-              onFocus={() => { setSearchFocused(true); setSuggestionsOpen(true); }}
-              onClick={() => setSuggestionsOpen(true)}
-              placeholder={typingPlaceholder}
-              aria-label="Search product"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-controls={suggestionsOpen ? listboxId : undefined}
               aria-expanded={suggestionsOpen}
-              className="w-full bg-transparent pl-4 pr-2 text-xs md:text-[13px] text-neutral-800 placeholder:text-neutral-400 focus:outline-none"
+              aria-activedescendant={suggestionsOpen ? activeOptionId : undefined}
+              value={searchQuery}
+              onChange={(e) => { setSearchQuery(e.target.value); setSuggestionsOpen(true); ensureSuggestedLoaded(); }}
+              onFocus={() => { setSuggestionsOpen(true); ensureSuggestedLoaded(); }}
+              onClick={() => { setSuggestionsOpen(true); ensureSuggestedLoaded(); }}
+              onKeyDown={handleInputKeyDown}
+              placeholder={typingPlaceholder}
+              aria-label="Search products"
+              autoComplete="off"
+              className="w-full min-w-0 bg-transparent pl-4 pr-2 text-xs md:text-[13px] text-neutral-800 placeholder:text-neutral-400 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
             />
+
+            {acLoading && (
+              <Loader2 size={14} className="mr-1.5 shrink-0 animate-spin text-brand" aria-hidden="true" />
+            )}
+
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setSearchQuery("");
+                  resetAc();
+                  setSuggestionsOpen(true);
+                  inputRef.current?.focus();
+                }}
+                className="mr-1 grid h-6 w-6 shrink-0 place-items-center rounded-full text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-800"
+              >
+                <X size={13} />
+              </button>
+            )}
 
             {/* Categories Selector Dropdown */}
             <div ref={catRef} className="relative shrink-0">
@@ -364,20 +435,35 @@ export default function HeaderActions({
                           ))}
                         </ul>
                       ) : suggestedProducts.length ? (
-                        <ul className="divide-y divide-neutral-100">
-                          {suggestedProducts.map((p) => (
-                            <li key={p.id}>
-                              <Link href={`/product/${p.slug}`} onClick={closeSuggestions} className="flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-brand-50/60">
-                                <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-md bg-brand-50 ring-1 ring-neutral-100">
-                                  <SmartImage src={p.image} alt={p.name || "Product"} sizes="44px" className="object-cover" />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <p className="line-clamp-1 text-sm font-medium text-neutral-900">{p.name || "Unnamed product"}</p>
-                                  <p className="line-clamp-1 text-xs text-neutral-500">{money(p.price)}</p>
-                                </div>
-                              </Link>
-                            </li>
-                          ))}
+                        <ul id={listboxId} role="listbox" aria-label="Popular products" className="divide-y divide-neutral-100">
+                          {suggestedProducts.map((p, idx) => {
+                            const active = activeIndex === idx;
+                            return (
+                              <li key={p.id} role="option" id={`${listboxId}-opt-${idx}`} aria-selected={active}>
+                                <Link
+                                  ref={(el) => { optionRefs.current[idx] = el; }}
+                                  href={`/product/${p.slug}`}
+                                  onClick={closeSuggestions}
+                                  onMouseEnter={() => setActiveIndex(idx)}
+                                  className={`flex items-center gap-3 rounded-lg px-2 py-2 transition-colors ${active ? "bg-brand-50" : "hover:bg-brand-50/60"}`}
+                                >
+                                  <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-md bg-brand-50 ring-1 ring-neutral-100">
+                                    <SmartImage src={p.image} alt={p.name || "Product"} sizes="44px" className="object-cover" />
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="line-clamp-1 text-sm font-medium text-neutral-900">{p.name || "Unnamed product"}</p>
+                                    <p className="line-clamp-1 text-xs text-neutral-500">
+                                      {p.sku ? `SKU: ${p.sku}` : money(p.price)}
+                                    </p>
+                                  </div>
+                                  <div className="shrink-0 text-right">
+                                    <p className="text-sm font-semibold text-brand">{money(p.price)}</p>
+                                    {p.price < p.regular_price && <p className="text-[11px] text-neutral-500 line-through">{money(p.regular_price)}</p>}
+                                  </div>
+                                </Link>
+                              </li>
+                            );
+                          })}
                         </ul>
                       ) : (
                         <p className="px-2 py-3 text-sm text-neutral-500">No popular products available.</p>
@@ -387,12 +473,20 @@ export default function HeaderActions({
                 ) : (
                   <div className="p-2">
                     <div className="flex items-center justify-between px-1 pb-1.5">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-brand">
-                        {acLoading ? "Searching…" : acError ? "Search unavailable" : acItems.length ? "Suggestions" : "No matches"}
+                      <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-brand">
+                        {(acLoading || !acReady) ? (
+                          <>
+                            <Loader2 size={12} className="animate-spin" /> Searching for “{searchTerm}”…
+                          </>
+                        ) : acError ? "Search unavailable" : acItems.length ? `Suggestions (${acItems.length})` : "No matches"}
                       </p>
-                      {searchTerm && <button type="button" onClick={() => goToSearchTerm(searchTerm)} className="text-xs font-semibold text-gold-dark">View all</button>}
+                      {searchTerm && (
+                        <button type="button" onClick={() => goToSearchTerm(searchTerm)} className="text-xs font-semibold text-gold-dark hover:underline">
+                          View all results
+                        </button>
+                      )}
                     </div>
-                    {acLoading ? (
+                    {acLoading || !acReady ? (
                       <ul className="divide-y divide-neutral-100">
                         {Array.from({ length: 4 }, (_, i) => (
                           <li key={i} className="flex items-center gap-3 px-2 py-2">
@@ -405,32 +499,52 @@ export default function HeaderActions({
                       <div className="px-2 py-6 text-center">
                         <AlertTriangle size={28} className="mx-auto text-amber-500" />
                         <p className="mt-2 text-sm text-neutral-700">Search is temporarily unavailable. Please try again.</p>
-                        <button type="button" onClick={() => setAcRetryTick((t) => t + 1)} className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-white"><RotateCcw size={13} /> Retry</button>
+                        <button type="button" onClick={retryAc} className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-white"><RotateCcw size={13} /> Retry</button>
                       </div>
                     ) : acItems.length ? (
-                      <ul className="divide-y divide-neutral-100">
-                        {acItems.map((p) => (
-                          <li key={p.id}>
-                            <Link href={`/product/${p.slug}`} onClick={closeSuggestions} className="flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-brand-50/60">
-                              <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-md bg-brand-50 ring-1 ring-neutral-100">
-                                <SmartImage src={p.image} alt={p.name || "Product"} sizes="44px" className="object-cover" />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="line-clamp-1 text-sm font-medium text-neutral-900">{p.name || "Unnamed product"}</p>
-                                <p className="line-clamp-1 text-xs text-neutral-500">{[p.brand, p.sku].filter(Boolean).join(" • ")}</p>
-                              </div>
-                              <div className="shrink-0 text-right">
-                                <p className="text-sm font-semibold text-brand">{money(p.price)}</p>
-                                {p.price < p.regular_price && <p className="text-[11px] text-neutral-500 line-through">{money(p.regular_price)}</p>}
-                              </div>
-                            </Link>
-                          </li>
-                        ))}
+                      <ul id={listboxId} role="listbox" aria-label="Search suggestions" className="divide-y divide-neutral-100">
+                        {acItems.map((p, idx) => {
+                          const active = activeIndex === idx;
+                          return (
+                            <li key={p.id} role="option" id={`${listboxId}-opt-${idx}`} aria-selected={active}>
+                              <Link
+                                ref={(el) => { optionRefs.current[idx] = el; }}
+                                href={`/product/${p.slug}`}
+                                onClick={closeSuggestions}
+                                onMouseEnter={() => setActiveIndex(idx)}
+                                className={`flex items-center gap-3 rounded-lg px-2 py-2 transition-colors ${active ? "bg-brand-50 ring-1 ring-brand/20" : "hover:bg-brand-50/60"}`}
+                              >
+                                <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-md bg-brand-50 ring-1 ring-neutral-100">
+                                  <SmartImage src={p.image} alt={p.name || "Product"} sizes="44px" className="object-cover" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="line-clamp-1 text-sm font-medium text-neutral-900">
+                                    <HighlightMatch text={p.name || "Unnamed product"} query={searchTerm} />
+                                  </p>
+                                  <p className="mt-0.5 line-clamp-1 text-xs text-neutral-500">
+                                    {p.sku && (
+                                      <span>
+                                        SKU: <HighlightMatch text={p.sku} query={searchTerm} />
+                                      </span>
+                                    )}
+                                    {p.sku && p.category && " • "}
+                                    {p.category && <HighlightMatch text={p.category} query={searchTerm} />}
+                                    {!p.sku && !p.category && p.brand && <HighlightMatch text={p.brand} query={searchTerm} />}
+                                  </p>
+                                </div>
+                                <div className="shrink-0 text-right">
+                                  <p className="text-sm font-semibold text-brand">{money(p.price)}</p>
+                                  {p.price < p.regular_price && <p className="text-[11px] text-neutral-500 line-through">{money(p.regular_price)}</p>}
+                                </div>
+                              </Link>
+                            </li>
+                          );
+                        })}
                       </ul>
                     ) : (
                       <div className="px-2 py-6 text-center">
                         <p className="text-sm font-medium text-neutral-900">No products found</p>
-                        <p className="mt-1 text-xs text-neutral-500">Try a different product name, brand, SKU, or category.</p>
+                        <p className="mt-1 text-xs text-neutral-500">Try a different product name, SKU, or category.</p>
                         <button type="button" onClick={() => goToSearchTerm(searchTerm)} className="mt-3 rounded-md border border-neutral-200 px-3 py-1.5 text-xs font-semibold text-neutral-700 hover:border-brand hover:text-brand">View search results</button>
                       </div>
                     )}
@@ -505,6 +619,8 @@ export default function HeaderActions({
           </button>
         </div>
       </div>
+        </>
+      )}
 
       {/* Mobile Layout: Search + Cart (visible on mobile header/navbar contexts) */}
       {variant !== "desktop" && (

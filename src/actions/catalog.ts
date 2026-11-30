@@ -63,13 +63,13 @@ export type SearchSuggestionResult = {
   unavailable: boolean;
 };
 
-export async function searchProductSuggestions(q: string, limit = 8): Promise<SearchSuggestionResult> {
+export async function searchProductSuggestions(q: string, limit = 8, categoryIds?: string[]): Promise<SearchSuggestionResult> {
   try {
     const query = normalizeSearchQuery(q);
     if (query.length < 1) return { items: [], query, error: null, unavailable: false };
     const safeLimit = Math.max(1, Math.min(12, Number(limit) || 8));
-    const res = await searchSuggestionsData({ q: query, limit: safeLimit });
-    return { items: (res as any).suggestions || [], query: res.query, error: res.error, unavailable: res.unavailable };
+    const res = await searchSuggestionsData({ q: query, limit: safeLimit, categoryIds });
+    return { items: res.suggestions || [], query: res.query, error: res.error, unavailable: res.unavailable };
   } catch {
     return { items: [], query: normalizeSearchQuery(q), error: "Search is temporarily unavailable. Please try again.", unavailable: true };
   }
