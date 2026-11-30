@@ -143,7 +143,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
 
   return (
     <div className="content-full w-full min-w-0 py-6 sm:py-10">
-      <h1 className="mb-4 text-center text-xl uppercase tracking-[.14em] md:text-2xl">
+      <h1 className="fluid-page-title mb-4 text-center font-semibold uppercase tracking-[.12em]">
         {hasQuery ? <>{total} result{total === 1 ? "" : "s"} found for “{q}”</> : "Search our store"}
       </h1>
 
@@ -181,7 +181,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
           </div>
         </div>
       ) : (
-        <div className="grid w-full min-w-0 gap-8 lg:grid-cols-[250px_minmax(0,1fr)] lg:gap-12">
+        <div className="grid w-full min-w-0 gap-6 sm:gap-8 lg:grid-cols-[clamp(200px,17vw,250px)_minmax(0,1fr)] lg:gap-[clamp(1.25rem,2.4vw,3rem)]">
           <SidebarShell>
             <Facet title="Categories">
               <ul>

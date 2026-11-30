@@ -19,7 +19,7 @@ export default async function Shop({ searchParams }: { searchParams: Promise<SP 
   const cats = await getCategories();
   return (
     <div className="content-full w-full min-w-0 py-4 sm:py-6">
-      <h1 className="section-title mb-2.5 sm:mb-3 text-xl sm:text-2xl lg:text-3xl">{sp.q ? "Search results" : "All Products"}</h1>
+      <h1 className="section-title mb-2.5 sm:mb-3">{sp.q ? "Search results" : "All Products"}</h1>
       <Listing basePath="/shop" sp={sp} types={cats.filter((c) => !c.parent_id).map((c) => ({ name: c.name, href: categoryHref(c.slug) }))} />
     </div>
   );

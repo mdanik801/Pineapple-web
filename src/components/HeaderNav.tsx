@@ -128,12 +128,12 @@ export default function HeaderNav({
             <Search size={20} />
           </button>
         </div>
-        <ul className="container-x hidden min-h-[48px] items-center justify-center gap-x-2 gap-y-1 md:flex md:flex-wrap lg:min-h-[52px] lg:gap-x-6 xl:gap-x-8">
+        <ul className="container-x hidden min-h-[48px] items-center justify-center gap-x-[clamp(0.35rem,1.2vw,1.75rem)] gap-y-1 md:flex md:flex-wrap lg:min-h-[52px]">
           <li>
             <Link
               href="/shop"
               prefetch
-              className="nav-link block px-3 py-2.5 text-[15px] font-semibold uppercase tracking-[0.08em] text-white transition-colors duration-200 hover:text-[#C49A3E] lg:px-4 lg:py-3 lg:text-base"
+              className="nav-link block whitespace-nowrap px-[clamp(0.5rem,0.9vw,1rem)] py-2.5 text-[clamp(0.78rem,0.7rem+0.32vw,0.96rem)] font-semibold uppercase tracking-[0.07em] text-white transition-colors duration-200 hover:text-[#C49A3E] lg:py-3"
             >
               All Products
             </Link>
@@ -165,7 +165,7 @@ export default function HeaderNav({
                     if (!isOpen) { e.preventDefault(); cancelClose(); setOpenId(c.id); }
                     else { setOpenId(null); }
                   }}
-                  className={`nav-link block px-3 py-2.5 text-[15px] font-semibold uppercase tracking-[0.08em] transition-colors duration-200 hover:text-[#C49A3E] lg:px-4 lg:py-3 lg:text-base ${isOpen || pathname === categoryHref(c.slug) || pathname.startsWith(categoryHref(c.slug) + "/") ? "text-[#C49A3E]" : "text-white"}`}
+                  className={`nav-link block whitespace-nowrap px-[clamp(0.5rem,0.9vw,1rem)] py-2.5 text-[clamp(0.78rem,0.7rem+0.32vw,0.96rem)] font-semibold uppercase tracking-[0.07em] transition-colors duration-200 hover:text-[#C49A3E] lg:py-3 ${isOpen || pathname === categoryHref(c.slug) || pathname.startsWith(categoryHref(c.slug) + "/") ? "text-[#C49A3E]" : "text-white"}`}
                   aria-haspopup={hasChildren ? "menu" : undefined}
                   aria-expanded={hasChildren ? isOpen : undefined}
                 >

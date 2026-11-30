@@ -347,8 +347,8 @@ function Card({ category }: { category: Category }) {
           sizes="(max-width: 1023px) 50vw, 25vw"
         />
       </div>
-      <div className="bg-white py-3 text-center">
-        <h3 className="text-xs font-medium uppercase tracking-[.12em] text-neutral-900 sm:text-sm">
+      <div className="bg-white py-3 text-center px-1">
+        <h3 className="text-[clamp(0.72rem,0.68rem+0.2vw,0.875rem)] font-medium uppercase tracking-[.1em] leading-snug text-neutral-900">
           {category.name}
         </h3>
       </div>

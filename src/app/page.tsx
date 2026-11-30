@@ -85,8 +85,8 @@ export default async function Home() {
             <div className="content-full">
               <div className="relative mb-8 border-b border-black/10 pb-4 sm:mb-10">
                 <div className="text-center px-1">
-                  <p className="mb-2 text-[10px] font-medium uppercase tracking-[.22em] text-neutral-500">{text(categoriesCfg.label, "Browse the collection")}</p>
-                  <h2 className="font-serif text-3xl text-neutral-950 sm:text-4xl">{text(categoriesCfg.heading, "Categories")}</h2>
+                  <p className="fluid-eyebrow mb-2 font-medium uppercase text-neutral-500">{text(categoriesCfg.label, "Browse the collection")}</p>
+                  <h2 className="font-serif text-[clamp(1.375rem,1.05rem+1.45vw,2.25rem)] leading-tight text-neutral-950">{text(categoriesCfg.heading, "Categories")}</h2>
                 </div>
                 <Link href={text(categoriesCfg.all_products_link, "/shop")} className="mt-3 inline-block w-full text-center text-xs uppercase tracking-[.12em] text-neutral-600 underline decoration-black/20 underline-offset-4 hover:text-black sm:absolute sm:right-0 sm:bottom-4 sm:mt-0 sm:w-auto sm:text-right">
                   {text(categoriesCfg.all_products_text, "All products")}

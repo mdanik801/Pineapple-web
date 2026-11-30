@@ -60,7 +60,7 @@ export default async function ProductPage({ params }: Props) {
         header={
           <>
             <div className="flex items-start justify-between gap-3 sm:gap-4">
-              <h1 className="text-xl sm:text-2xl md:text-[28px] font-semibold leading-snug text-ink break-words">{p.name}</h1>
+              <h1 className="fluid-pdp-title font-semibold text-ink break-words">{p.name}</h1>
               <ShareButton title={p.name} />
             </div>
             <p className="mt-2.5 sm:mt-3 text-xs text-muted">SKU: <span className="ml-1 text-ink/80">{p.sku}</span></p>
@@ -71,10 +71,10 @@ export default async function ProductPage({ params }: Props) {
         }
         details={
           <div className="mt-6 sm:mt-8">
-            {p.short_description && <p className="mb-5 sm:mb-6 text-xs sm:text-sm leading-relaxed text-ink/75">{p.short_description}</p>}
-            {p.description && <Accordion title="Description"><p className="whitespace-pre-line text-xs sm:text-sm leading-relaxed">{p.description}</p></Accordion>}
-            {policies.shipping_policy && <Accordion title="Shipping"><p className="whitespace-pre-line text-xs sm:text-sm leading-relaxed">{policies.shipping_policy}</p></Accordion>}
-            {policies.return_policy && <Accordion title="Returns & Exchange"><p className="whitespace-pre-line text-xs sm:text-sm leading-relaxed">{policies.return_policy}</p></Accordion>}
+            {p.short_description && <p className="mb-5 sm:mb-6 fluid-body text-ink/75">{p.short_description}</p>}
+            {p.description && <Accordion title="Description"><p className="whitespace-pre-line fluid-body">{p.description}</p></Accordion>}
+            {policies.shipping_policy && <Accordion title="Shipping"><p className="whitespace-pre-line fluid-body">{policies.shipping_policy}</p></Accordion>}
+            {policies.return_policy && <Accordion title="Returns & Exchange"><p className="whitespace-pre-line fluid-body">{policies.return_policy}</p></Accordion>}
             {free && (
               <p className="mt-5 flex items-center gap-2.5 sm:gap-3 text-xs sm:text-sm text-ink/80">
                 <Truck size={20} className="text-gold shrink-0" />

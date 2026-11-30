@@ -65,8 +65,70 @@ h1, h2, h3, h4, h5, h6, button, input, select, textarea, label, a {
 .input:focus { border-color: var(--color-brand); box-shadow: 0 0 0 3px rgba(10,60,42,.12); }
 .label { display: block; font-size: .78rem; font-weight: 600; margin-bottom: .35rem; color: var(--color-brand); letter-spacing: .03em; }
 
-.section-title { font-family: var(--font-sans-var), "Roboto", sans-serif; font-size: 1.875rem; line-height: 1.2; color: #111827; font-weight: 700; }
-@media (min-width: 768px) { .section-title { font-size: 2.25rem; } }
+.section-title { font-family: var(--font-sans-var), "Roboto", sans-serif; font-size: clamp(1.25rem, 1rem + 1.2vw, 2.125rem); line-height: 1.2; letter-spacing: -0.01em; color: #111827; font-weight: 700; }
+.fluid-page-title { font-size: clamp(1.1875rem, 0.98rem + 0.95vw, 1.75rem); line-height: 1.25; letter-spacing: -0.01em; }
+.fluid-pdp-title { font-size: clamp(1.2rem, 1rem + 0.95vw, 1.75rem); line-height: 1.28; letter-spacing: -0.005em; }
+.fluid-body { font-size: clamp(0.84rem, 0.8rem + 0.22vw, 0.96rem); line-height: 1.62; }
+.fluid-eyebrow { font-size: clamp(0.65rem, 0.62rem + 0.14vw, 0.78rem); letter-spacing: 0.2em; }
+.fluid-price-lg { font-size: clamp(1.15rem, 1rem + 0.65vw, 1.55rem); line-height: 1.2; font-variant-numeric: tabular-nums; }
+
+/* Responsive CSS Grid that adapts automatically to container width & browser zoom (67%-150%) */
+.product-grid-responsive {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: clamp(1rem, 1.8vw, 1.75rem) clamp(0.75rem, 1.5vw, 1.5rem);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+}
+
+@media (min-width: 640px) {
+  .product-grid-responsive {
+    --grid-gap-x: clamp(0.75rem, 1.5vw, 1.5rem);
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(min(100%, max(240px, calc((100% - 3 * var(--grid-gap-x)) / 4))), 1fr)
+    );
+  }
+}
+
+/* Container-aware card typography: scales smoothly with each card's own inline width */
+.product-card-shell {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.product-card-title {
+  font-size: clamp(0.8125rem, 0.76rem + 0.25vw, 0.98rem);
+  line-height: 1.38;
+  letter-spacing: -0.005em;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.product-card-price {
+  font-size: clamp(0.84rem, 0.78rem + 0.28vw, 1.05rem);
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.product-card-compare {
+  font-size: clamp(0.72rem, 0.68rem + 0.16vw, 0.85rem);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+@supports (width: 1cqi) {
+  .product-card-title {
+    font-size: clamp(0.8125rem, calc(0.68rem + 1.55cqi), 1rem);
+  }
+  .product-card-price {
+    font-size: clamp(0.84rem, calc(0.7rem + 1.65cqi), 1.0625rem);
+  }
+  .product-card-compare {
+    font-size: clamp(0.72rem, calc(0.62rem + 1.1cqi), 0.875rem);
+  }
+}
 
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }

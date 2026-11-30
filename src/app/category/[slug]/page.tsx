@@ -25,8 +25,8 @@ export default async function CategoryPage({ params, searchParams }: { params: P
         <Link href="/" className="hover:text-brand">Home</Link> / {parent && <><Link href={categoryHref(parent.slug)} className="hover:text-brand">{parent.name}</Link> / </>}
         <span className="text-brand font-medium">{cat.name}</span>
       </nav>
-      <h1 className="section-title text-2xl sm:text-3xl lg:text-4xl">{cat.name}</h1>
-      {cat.description && <p className="mt-2 max-w-2xl text-xs sm:text-sm text-muted leading-relaxed">{cat.description}</p>}
+      <h1 className="section-title">{cat.name}</h1>
+      {cat.description && <p className="mt-2 max-w-2xl fluid-body text-muted">{cat.description}</p>}
       <div className="mt-6 sm:mt-8 w-full min-w-0">
         <Listing basePath={categoryHref(slug)} sp={sp} categoryIds={descendantIds(cats, cat.id)} types={cats.filter((c) => c.parent_id === cat.id).map((c) => ({ name: c.name, href: categoryHref(c.slug) }))} />
       </div>

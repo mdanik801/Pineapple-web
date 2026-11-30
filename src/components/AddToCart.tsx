@@ -76,10 +76,10 @@ export default function AddToCart({ p, onVariantImage, hideBuyNow }: { p: P; onV
   return (
     <div>
       <div className="flex flex-wrap items-baseline gap-2 sm:gap-3">
-        <span className="text-xl sm:text-2xl font-semibold text-ink">{money(price)}</span>
+        <span className="fluid-price-lg font-semibold text-ink">{money(price)}</span>
         {price < reg && (
           <>
-            <span className="text-xs sm:text-sm text-muted line-through">{money(reg)}</span>
+            <span className="text-[clamp(0.75rem,0.72rem+0.18vw,0.875rem)] text-muted line-through">{money(reg)}</span>
             <span className="bg-gold px-2 py-0.5 text-[11px] sm:text-xs font-bold text-white">SAVE {off}%</span>
           </>
         )}

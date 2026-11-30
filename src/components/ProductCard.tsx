@@ -9,19 +9,22 @@ export default function ProductCard({ p, priority }: { p: ProductCardData; prior
   const second = p.image2;
 
   return (
-    <div className="group relative min-w-0">
-      <div className="relative aspect-[5/6] overflow-hidden rounded-[8px] bg-brand-50">
+    <div className="product-card-shell group relative flex h-full min-w-0 flex-col">
+      <div className="relative aspect-[5/6] shrink-0 overflow-hidden rounded-[8px] bg-brand-50">
         <Link href={`/product/${p.slug}`} aria-label={p.name} prefetch className="absolute inset-0 block">
           <SmartImage src={main} alt={p.name} priority={priority}
-            sizes="(max-width: 640px) 100vw, (max-width: 1023px) 50vw, 25vw"
+            sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw"
             className={`object-cover ${ease} will-change-[scale,opacity] group-hover:scale-110 ${second ? "group-hover:opacity-0" : ""}`} />
-          {second && <SmartImage src={second} alt="" sizes="(max-width: 640px) 100vw, (max-width: 1023px) 50vw, 25vw" className={`object-cover opacity-0 ${ease} will-change-[scale,opacity] group-hover:scale-110 group-hover:opacity-100`} />}
+          {second && <SmartImage src={second} alt="" sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw" className={`object-cover opacity-0 ${ease} will-change-[scale,opacity] group-hover:scale-110 group-hover:opacity-100`} />}
         </Link>
       </div>
-      <Link href={`/product/${p.slug}`} className="block px-1.5 pt-4 text-center sm:px-2 sm:pt-5">
-        <h3 className="line-clamp-2 min-h-[3rem] text-[15px] font-semibold leading-snug text-[#111827] transition-colors duration-300 group-hover:text-brand sm:min-h-[3.25rem] sm:text-[16px] md:text-[17px]">{p.name || "Unnamed product"}</h3>
-        <p className="mt-2 flex flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5">
-          <span className="text-[16px] font-medium text-[#111827] sm:text-[17px] md:text-[18px]">{money(p.price)}</span>
+      <Link href={`/product/${p.slug}`} className="flex flex-1 flex-col items-center px-1.5 pt-3 text-center sm:px-2 sm:pt-4">
+        <h3 className="product-card-title w-full font-semibold text-[#111827] transition-colors duration-300 group-hover:text-brand break-words">{p.name || "Unnamed product"}</h3>
+        <p className="mt-auto pt-2 flex flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5">
+          <span className="product-card-price font-medium text-[#111827]">{money(p.price)}</span>
+          {p.price < p.regular_price && (
+            <span className="product-card-compare text-muted line-through">{money(p.regular_price)}</span>
+          )}
         </p>
       </Link>
     </div>
