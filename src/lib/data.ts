@@ -760,6 +760,59 @@ function toSuggestionCards(rows: RawProduct[]): SearchSuggestion[] {
   });
 }
 
+type FastSuggestionRow = {
+  id?: string | null;
+  name?: string | null;
+  slug?: string | null;
+  sku?: string | null;
+  brand?: string | null;
+  category?: string | null;
+  image?: string | null;
+  regular_price?: number | string | null;
+  sale_price?: number | string | null;
+  price?: number | string | null;
+};
+
+async function fetchFastSearchSuggestions(
+  query: string,
+  limit: number,
+  categoryIds?: string[],
+): Promise<SearchSuggestion[] | null> {
+  try {
+    const { data, error } = await db.rpc("search_product_suggestions_fast", {
+      p_query: query,
+      p_category_ids: categoryIds?.length ? categoryIds : null,
+      p_limit: limit,
+    });
+    if (error || !Array.isArray(data)) {
+      if (error) logSearchError("rpc.search_product_suggestions_fast", error, { query });
+      return null;
+    }
+    return (data as FastSuggestionRow[])
+      .filter((r) => Boolean(r?.id && r?.slug))
+      .map((r) => {
+        const reg = Number(r.regular_price ?? 0) || 0;
+        const sale = r.sale_price == null ? null : Number(r.sale_price);
+        const computed = r.price == null ? effectivePrice(reg, sale) : Number(r.price);
+        return {
+          id: String(r.id),
+          name: String(r.name || "Unnamed product"),
+          slug: String(r.slug),
+          sku: r.sku ?? null,
+          brand: r.brand ?? null,
+          category: r.category ?? null,
+          image: validProductImage(r.image),
+          regular_price: reg,
+          sale_price: sale != null && Number.isFinite(sale) ? sale : null,
+          price: Number.isFinite(computed) ? computed : effectivePrice(reg, sale),
+        };
+      });
+  } catch (e) {
+    logSearchError("rpc.search_product_suggestions_fast.exception", e, { query });
+    return null;
+  }
+}
+
 async function fetchRankedSearchProductIds(
   query: string,
   opts: { categoryIds?: string[]; collectionId?: string; limit?: number } = {},
@@ -823,7 +876,11 @@ const searchSuggestionsCached = unstable_cache(
     const safeLimit = Math.max(1, Math.min(12, limit || 8));
     const categoryIds = categoryIdsKey ? categoryIdsKey.split(",").filter(Boolean) : undefined;
 
-    // Primary fast path: PostgreSQL trigram-indexed RPC across name, SKU, variant SKU, category & brand
+    // Single-round-trip RPC path: returns ranked active suggestions with thumbnail & pricing directly
+    const fast = await fetchFastSearchSuggestions(normalizedQuery, safeLimit, categoryIds);
+    if (fast !== null) return fast.slice(0, safeLimit);
+
+    // Secondary RPC + ID hydration path
     const ranked = await fetchRankedSearchProductIds(normalizedQuery, {
       categoryIds,
       limit: safeLimit,
@@ -840,7 +897,7 @@ const searchSuggestionsCached = unstable_cache(
     const candidates = await fetchSearchCandidatesFallback(normalizedQuery, effectiveTokens, categoryIds);
     return toSuggestionCards(candidates.slice(0, safeLimit));
   },
-  ["search-suggestions-v3"],
+  ["search-suggestions-v4"],
   { revalidate: 30, tags: ["site-content"] },
 );
 
@@ -859,6 +916,22 @@ export async function searchSuggestions(opts: {
     return { products: [], total: 0, pages: 1, error: "Search is temporarily unavailable. Please try again.", query, unavailable: true, suggestions: [] };
   }
 }
+
+export const getPopularSuggestedProducts = unstable_cache(
+  async (limit = 8): Promise<ProductCardData[]> => {
+    const safeLimit = Math.max(1, Math.min(12, Number(limit) || 8));
+    try {
+      const f = await listProducts({ flag: "featured", limit: safeLimit });
+      if (f.products.length) return f.products.slice(0, safeLimit);
+      const recent = await listProducts({ limit: safeLimit, sort: "new" });
+      return (recent.products || []).slice(0, safeLimit);
+    } catch {
+      return [];
+    }
+  },
+  ["search-popular-products-v1"],
+  { revalidate: 60, tags: ["site-content"] },
+);
 
 // --- Universal Search -------------------------------------------------------
 
@@ -1069,24 +1142,32 @@ async function fetchSearchCandidatesFallback(
     .map((x) => x.r);
 }
 
+const fetchSearchCandidatesCached = unstable_cache(
+  async (query: string, tokensKey: string, categoryKey: string, collectionId: string) => {
+    const normalizedQuery = normalizeSearchQuery(query);
+    const tokens = tokensKey ? tokensKey.split("\u0001").filter(Boolean) : [];
+    const categoryIds = categoryKey ? categoryKey.split(",").filter(Boolean) : undefined;
+    const colId = collectionId || undefined;
+    if (!normalizedQuery || !tokens.length) return [] as RawProduct[];
+
+    // Primary path: unified indexed PostgreSQL RPC (accurate across full catalog without arbitrary 60-item cap)
+    const ranked = await fetchRankedSearchProductIds(normalizedQuery, {
+      categoryIds,
+      collectionId: colId,
+    });
+    if (ranked) {
+      if (!ranked.ids.length) return [] as RawProduct[];
+      return await fetchProductsOrderedByIds(ranked.ids, PRODUCT_COLS);
+    }
+
+    return await fetchSearchCandidatesFallback(normalizedQuery, tokens, categoryIds, colId);
+  },
+  ["search-universal-v2"],
+  { revalidate: 30, tags: ["site-content"] },
+);
+
 const fetchSearchCandidates = cache(async (query: string, tokensKey: string, categoryKey: string, collectionId: string) => {
-  const normalizedQuery = normalizeSearchQuery(query);
-  const tokens = tokensKey ? tokensKey.split("\u0001").filter(Boolean) : [];
-  const categoryIds = categoryKey ? categoryKey.split(",").filter(Boolean) : undefined;
-  const colId = collectionId || undefined;
-  if (!normalizedQuery || !tokens.length) return [] as RawProduct[];
-
-  // Primary path: unified indexed PostgreSQL RPC (accurate across full catalog without arbitrary 60-item cap)
-  const ranked = await fetchRankedSearchProductIds(normalizedQuery, {
-    categoryIds,
-    collectionId: colId,
-  });
-  if (ranked) {
-    if (!ranked.ids.length) return [] as RawProduct[];
-    return await fetchProductsOrderedByIds(ranked.ids, PRODUCT_COLS);
-  }
-
-  return await fetchSearchCandidatesFallback(normalizedQuery, tokens, categoryIds, colId);
+  return await fetchSearchCandidatesCached(query.toLowerCase(), tokensKey, categoryKey, collectionId);
 });
 
 export type SearchFacetResult = {
@@ -1160,14 +1241,16 @@ export async function searchProductsUniversal(opts: {
     const effectiveTokens = tokens.length ? tokens : [query.toLowerCase()];
     if (!effectiveTokens.length) return { products: [], total: 0, pages: 1, error: null, query, unavailable: false, facets: emptyFacets };
 
-    const baseCandidates = await fetchSearchCandidates(
-      query,
-      effectiveTokens.join("\u0001"),
-      "",
-      opts.collectionId || "",
-    );
+    const [baseCandidates, stockRaw] = await Promise.all([
+      fetchSearchCandidates(
+        query,
+        effectiveTokens.join("\u0001"),
+        "",
+        opts.collectionId || "",
+      ),
+      inStockSet(),
+    ]);
 
-    const stockRaw = await inStockSet();
     const stock = stockRaw instanceof Set ? stockRaw : new Set<string>(Array.isArray(stockRaw) ? (stockRaw as string[]) : []);
     const facets = computeSearchFacets(baseCandidates, opts, stock);
 
@@ -1217,16 +1300,24 @@ export async function searchFacets(term: string, opts: { categoryIds?: string[];
 
 export type CollectionLite = { id: string; name: string; slug: string; description: string | null; image_url: string | null };
 
-export async function searchCollections(term: string): Promise<CollectionLite[]> {
-  const q = normalizeSearchQuery(term);
-  if (!q) return [];
-  try {
+const searchCollectionsCached = unstable_cache(
+  async (q: string): Promise<CollectionLite[]> => {
     const t = escapeIlikeTerm(q);
     if (!t) return [];
     const { data, error } = await db.from("collections").select("id,name,slug,description,image_url")
       .eq("status", "active").ilike("name", `%${t}%`).order("name").limit(60);
     if (error) throw error;
     return (data ?? []) as CollectionLite[];
+  },
+  ["search-collections-v1"],
+  { revalidate: 30, tags: ["site-content"] },
+);
+
+export async function searchCollections(term: string): Promise<CollectionLite[]> {
+  const q = normalizeSearchQuery(term);
+  if (!q) return [];
+  try {
+    return await searchCollectionsCached(q.toLowerCase());
   } catch (e) {
     logSearchError("searchCollections", e, { q });
     return [];

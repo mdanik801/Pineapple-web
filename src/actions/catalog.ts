@@ -1,5 +1,5 @@
 "use server";
-import { getProductsByIds, getProductDetail, searchProductsUniversal, listProducts, searchSuggestions as searchSuggestionsData, type SearchSuggestion } from "@/lib/data";
+import { getProductsByIds, getProductDetail, searchProductsUniversal, searchSuggestions as searchSuggestionsData, getPopularSuggestedProducts, type SearchSuggestion } from "@/lib/data";
 import { normalizeSearchQuery } from "@/lib/search-utils";
 
 export async function getWishlistProducts(ids: string[]) {
@@ -45,11 +45,7 @@ export async function searchProducts(q: string, limit = 8): Promise<SearchAction
 
 export async function getSuggestedProducts(limit = 8) {
   try {
-    const safeLimit = Math.max(1, Math.min(12, Number(limit) || 8));
-    const f = await listProducts({ flag: "featured", limit: safeLimit });
-    if (f.products.length) return f.products.slice(0, safeLimit);
-    const recent = await listProducts({ limit: safeLimit, sort: "new" });
-    return (recent.products || []).slice(0, safeLimit);
+    return await getPopularSuggestedProducts(limit);
   } catch {
     return [];
   }

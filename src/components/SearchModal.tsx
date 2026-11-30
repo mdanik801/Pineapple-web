@@ -44,7 +44,7 @@ export default function SearchModal({ popular, onClose }: { popular: string[]; o
   } = useProductAutocomplete({
     query: q,
     limit: 8,
-    debounceMs: 280,
+    debounceMs: 200,
     enabled: true,
   });
 

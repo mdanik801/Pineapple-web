@@ -57,47 +57,65 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
     pageNum = Math.max(1, parseInt(sp.page ?? "1", 10) || 1);
     hasQuery = q.length > 0;
 
+    const rawCat = sp.cat || sp.category;
+    const avail: "in" | "out" | undefined = sp.avail === "in" ? "in" : sp.avail === "out" ? "out" : undefined;
+    const sort = sp.sort === "price-asc" || sp.sort === "price-desc" || sp.sort === "name" || sp.sort === "new" ? sp.sort : undefined;
+
+    const searchOpts = {
+      q,
+      avail,
+      size: sp.size,
+      min: num(sp.min),
+      max: num(sp.max),
+      sort,
+      page: pageNum,
+      limit: 20,
+    };
+
     try {
-      [cats, sizes, collections] = await Promise.all([
+      const searchPromise = hasQuery && !rawCat
+        ? searchProductsUniversal(searchOpts)
+        : Promise.resolve(null);
+      let directSearchRes: Awaited<ReturnType<typeof searchProductsUniversal>> | null = null;
+      [cats, sizes, collections, directSearchRes] = await Promise.all([
         getCategories().catch(() => []),
         getSizes().catch(() => []),
         hasQuery ? searchCollections(q).catch(() => []) : Promise.resolve([]),
+        searchPromise,
       ]);
+      if (directSearchRes) {
+        products = directSearchRes.products;
+        total = directSearchRes.total;
+        pages = directSearchRes.pages;
+        searchError = directSearchRes.error;
+        facets = directSearchRes.facets ?? { total: 0, inStock: 0, outStock: 0, byCategory: new Map<string, number>(), maxPrice: 0 };
+      }
     } catch {
       searchError = "Search is temporarily unavailable. Please try again.";
     }
 
-    const rawCat = sp.cat || sp.category;
     const cat = rawCat
       ? cats.find((c) => normalizeSlugPathSegment(c.slug) === normalizeSlugPathSegment(rawCat))
       : undefined;
-    const avail = sp.avail === "in" || sp.avail === "out" ? sp.avail : undefined;
-    const sort = sp.sort === "price-asc" || sp.sort === "price-desc" || sp.sort === "name" || sp.sort === "new" ? sp.sort : undefined;
 
-    if (!searchError && hasQuery) {
+    if (!searchError && hasQuery && rawCat) {
       const res = await searchProductsUniversal({
-        q,
+        ...searchOpts,
         categoryIds: cat ? descendantIds(cats, cat.id) : undefined,
-        avail,
-        size: sp.size,
-        min: num(sp.min),
-        max: num(sp.max),
-        sort,
-        page: pageNum,
-        limit: 20,
       });
       products = res.products;
       total = res.total;
       pages = res.pages;
       searchError = res.error;
       facets = res.facets ?? { total: 0, inStock: 0, outStock: 0, byCategory: new Map<string, number>(), maxPrice: 0 };
-      if (!res.error && res.products.length === 0) {
-        try {
-          const alt = await listProducts({ limit: 8, sort: "new" });
-          alternatives = (alt.products || []).slice(0, 8);
-        } catch {
-          alternatives = [];
-        }
+    }
+
+    if (!searchError && hasQuery && products.length === 0) {
+      try {
+        const alt = await listProducts({ limit: 8, sort: "new" });
+        alternatives = (alt.products || []).slice(0, 8);
+      } catch {
+        alternatives = [];
       }
     }
   } catch {

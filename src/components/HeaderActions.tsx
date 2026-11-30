@@ -28,9 +28,10 @@ type HeaderActionsProps = {
   variant?: "default" | "desktop" | "mobileCart";
 };
 
-/** Dynamic typing effect hook for search placeholder */
+/** Isolated typing placeholder input so cursor ticks never re-render the header or autocomplete dropdown */
 function useTypingPlaceholder(
   phrases: string[],
+  paused = false,
   typeSpeed = 80,
   deleteSpeed = 40,
   pauseTime = 1800
@@ -38,7 +39,7 @@ function useTypingPlaceholder(
   const [placeholder, setPlaceholder] = useState(phrases[0] || "Search product...");
 
   useEffect(() => {
-    if (!phrases || phrases.length === 0) return;
+    if (paused || !phrases || phrases.length === 0) return;
 
     let phraseIdx = 0;
     let charIdx = 0;
@@ -76,9 +77,57 @@ function useTypingPlaceholder(
     timeoutId = setTimeout(tick, typeSpeed);
 
     return () => clearTimeout(timeoutId);
-  }, [phrases, typeSpeed, deleteSpeed, pauseTime]);
+  }, [phrases, paused, typeSpeed, deleteSpeed, pauseTime]);
 
   return placeholder;
+}
+
+type SearchTextInputProps = {
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  phrases: string[];
+  value: string;
+  suggestionsOpen: boolean;
+  listboxId: string;
+  activeOptionId: string | undefined;
+  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onFocus: () => void;
+  onClick: () => void;
+  onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+};
+
+function SearchTextInput({
+  inputRef,
+  phrases,
+  value,
+  suggestionsOpen,
+  listboxId,
+  activeOptionId,
+  onChange,
+  onFocus,
+  onClick,
+  onKeyDown,
+}: SearchTextInputProps) {
+  const typingPlaceholder = useTypingPlaceholder(phrases, value.length > 0);
+  return (
+    <input
+      ref={inputRef}
+      type="search"
+      role="combobox"
+      aria-autocomplete="list"
+      aria-controls={suggestionsOpen ? listboxId : undefined}
+      aria-expanded={suggestionsOpen}
+      aria-activedescendant={suggestionsOpen ? activeOptionId : undefined}
+      value={value}
+      onChange={onChange}
+      onFocus={onFocus}
+      onClick={onClick}
+      onKeyDown={onKeyDown}
+      placeholder={typingPlaceholder}
+      aria-label="Search products"
+      autoComplete="off"
+      className="w-full min-w-0 bg-transparent pl-4 pr-2 text-xs md:text-[13px] text-neutral-800 placeholder:text-neutral-400 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+    />
+  );
 }
 
 export default function HeaderActions({
@@ -132,7 +181,7 @@ export default function HeaderActions({
     query: searchQuery,
     categorySlug: selectedCategory?.slug ?? null,
     limit: 6,
-    debounceMs: 280,
+    debounceMs: 200,
     enabled: variant !== "mobileCart",
   });
 
@@ -150,8 +199,6 @@ export default function HeaderActions({
       "Search categories...",
     ];
   }, [popular]);
-
-  const typingPlaceholder = useTypingPlaceholder(phrases);
 
   const cartCount = useStore((s) => s.items.reduce((n, i) => n + i.qty, 0));
   const wishCount = useStore((s) => s.wishlist.length);
@@ -303,24 +350,23 @@ export default function HeaderActions({
             role="search"
             className="relative flex h-[42px] w-full items-center rounded-full border border-neutral-200/90 bg-[#f4f5f7] pl-1 pr-2 shadow-2xs transition-all focus-within:border-neutral-400 focus-within:bg-white focus-within:shadow-xs"
           >
-            {/* Text Input with Dynamic Typing Placeholder */}
-            <input
-              ref={inputRef}
-              type="search"
-              role="combobox"
-              aria-autocomplete="list"
-              aria-controls={suggestionsOpen ? listboxId : undefined}
-              aria-expanded={suggestionsOpen}
-              aria-activedescendant={suggestionsOpen ? activeOptionId : undefined}
+            {/* Text Input with Isolated Dynamic Typing Placeholder */}
+            <SearchTextInput
+              inputRef={inputRef}
+              phrases={phrases}
               value={searchQuery}
-              onChange={(e) => { setSearchQuery(e.target.value); setSuggestionsOpen(true); ensureSuggestedLoaded(); }}
+              suggestionsOpen={suggestionsOpen}
+              listboxId={listboxId}
+              activeOptionId={suggestionsOpen ? activeOptionId : undefined}
+              onChange={(e) => {
+                const v = e.target.value;
+                setSearchQuery(v);
+                setSuggestionsOpen(true);
+                if (!v.trim()) ensureSuggestedLoaded();
+              }}
               onFocus={() => { setSuggestionsOpen(true); ensureSuggestedLoaded(); }}
               onClick={() => { setSuggestionsOpen(true); ensureSuggestedLoaded(); }}
               onKeyDown={handleInputKeyDown}
-              placeholder={typingPlaceholder}
-              aria-label="Search products"
-              autoComplete="off"
-              className="w-full min-w-0 bg-transparent pl-4 pr-2 text-xs md:text-[13px] text-neutral-800 placeholder:text-neutral-400 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
             />
 
             {acLoading && (
