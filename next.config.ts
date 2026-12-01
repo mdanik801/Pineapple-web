@@ -7,11 +7,10 @@ const supabaseHost = process.env.NEXT_PUBLIC_SUPABASE_URL
 const nextConfig: NextConfig = {
   compress: true,
   experimental: {
-    // Keep visited route segments in client Router Cache longer to improve Back/Forward restoration
-    // (reduces refetch/loading on recent navigations, especially on slow mobile networks).
+    // Keep static shell caching reasonable while ensuring dynamic product/category/PDP routes stay fresh.
     staleTimes: {
-      dynamic: 60,
-      static: 180,
+      dynamic: 0,
+      static: 30,
     },
   },
   images: {

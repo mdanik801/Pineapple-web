@@ -3,7 +3,7 @@ import { randomInt } from "node:crypto";
 import { db } from "@/lib/supabase";
 import { getCustomer, createSession } from "@/lib/session";
 import { createCustomer, BD_PHONE, linkGuestOrders } from "@/lib/customers";
-import { effectivePrice } from "@/lib/format";
+import { effectivePrice, resolveProductDisplayPricing } from "@/lib/format";
 import { getShippingZones } from "@/lib/data";
 
 export type OrderInput = {
@@ -46,8 +46,12 @@ export async function placeOrderAction(input: OrderInput): Promise<OrderResult> 
     const avail = (inv ?? []).filter((r) => r.product_id === p.id && (r.variant_id ?? null) === (v?.id ?? null))
       .reduce((s, r) => s + Math.max(0, r.current_stock - r.reserved_stock), 0);
     if (avail < qty) return { error: `Only ${avail} left of "${p.name}".` };
+    const prodVariants = (variants ?? []).filter((x) => x.product_id === p.id);
+    const resolved = v && (Number(v.regular_price) > 0 || Number(v.sale_price) > 0)
+      ? { regular_price: v.regular_price, sale_price: v.sale_price }
+      : resolveProductDisplayPricing({ regular_price: p.regular_price, sale_price: p.sale_price, product_variants: prodVariants });
     const src = v ?? p;
-    const unit = effectivePrice(src.regular_price, src.sale_price);
+    const unit = effectivePrice(resolved.regular_price, resolved.sale_price);
     lines.push({
       product_id: p.id, variant_id: v?.id ?? null, product_name: p.name,
       variant_title: v ? [v.size, v.color].filter(Boolean).join(" / ") || null : null,

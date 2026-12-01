@@ -9,7 +9,7 @@ import { getSuggestedProducts } from "@/actions/catalog";
 import type { ProductCardData } from "@/lib/data";
 import { normalizeSearchQuery } from "@/lib/search-utils";
 import { money } from "@/lib/format";
-import { useProductAutocomplete } from "@/hooks/useProductAutocomplete";
+import { useProductAutocomplete, seedLocalProducts, warmSearchBootstrap } from "@/hooks/useProductAutocomplete";
 import HighlightMatch from "./HighlightMatch";
 import SmartImage from "./SmartImage";
 import SearchModal from "./SearchModal";
@@ -180,8 +180,9 @@ export default function HeaderActions({
   } = useProductAutocomplete({
     query: searchQuery,
     categorySlug: selectedCategory?.slug ?? null,
+    categoryName: selectedCategory?.name ?? null,
     limit: 6,
-    debounceMs: 200,
+    debounceMs: 80,
     enabled: variant !== "mobileCart",
   });
 
@@ -243,10 +244,28 @@ export default function HeaderActions({
   }, []);
 
   const ensureSuggestedLoaded = () => {
+    void warmSearchBootstrap(48);
     if (suggestedLoaded || suggestedLoading) return;
     setSuggestedLoading(true);
     getSuggestedProducts(6)
-      .then((p) => { setSuggestedProducts(Array.isArray(p) ? p.slice(0, 6) : []); })
+      .then((p) => {
+        const list = Array.isArray(p) ? p.slice(0, 6) : [];
+        setSuggestedProducts(list);
+        seedLocalProducts(
+          list.map((x) => ({
+            id: x.id,
+            name: x.name,
+            slug: x.slug,
+            sku: x.sku ?? null,
+            brand: x.brand ?? null,
+            category: null,
+            image: x.image,
+            regular_price: x.regular_price,
+            sale_price: x.sale_price,
+            price: x.price,
+          })),
+        );
+      })
       .catch(() => { setSuggestedProducts([]); })
       .finally(() => { setSuggestedLoading(false); setSuggestedLoaded(true); });
   };
@@ -520,11 +539,16 @@ export default function HeaderActions({
                   <div className="p-2">
                     <div className="flex items-center justify-between px-1 pb-1.5">
                       <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-brand">
-                        {(acLoading || !acReady) ? (
+                        {acItems.length > 0 ? (
+                          <>
+                            Suggestions ({acItems.length})
+                            {acLoading && <Loader2 size={11} className="animate-spin text-neutral-400" aria-label="Updating suggestions" />}
+                          </>
+                        ) : (acLoading || !acReady) ? (
                           <>
                             <Loader2 size={12} className="animate-spin" /> Searching for “{searchTerm}”…
                           </>
-                        ) : acError ? "Search unavailable" : acItems.length ? `Suggestions (${acItems.length})` : "No matches"}
+                        ) : acError ? "Search unavailable" : "No matches"}
                       </p>
                       {searchTerm && (
                         <button type="button" onClick={() => goToSearchTerm(searchTerm)} className="text-xs font-semibold text-gold-dark hover:underline">
@@ -532,22 +556,7 @@ export default function HeaderActions({
                         </button>
                       )}
                     </div>
-                    {acLoading || !acReady ? (
-                      <ul className="divide-y divide-neutral-100">
-                        {Array.from({ length: 4 }, (_, i) => (
-                          <li key={i} className="flex items-center gap-3 px-2 py-2">
-                            <div className="skeleton h-11 w-11 shrink-0 rounded-md" />
-                            <div className="min-w-0 flex-1 space-y-2"><div className="skeleton h-3 w-3/4 rounded" /><div className="skeleton h-3 w-1/3 rounded" /></div>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : acError ? (
-                      <div className="px-2 py-6 text-center">
-                        <AlertTriangle size={28} className="mx-auto text-amber-500" />
-                        <p className="mt-2 text-sm text-neutral-700">Search is temporarily unavailable. Please try again.</p>
-                        <button type="button" onClick={retryAc} className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-white"><RotateCcw size={13} /> Retry</button>
-                      </div>
-                    ) : acItems.length ? (
+                    {acItems.length > 0 ? (
                       <ul id={listboxId} role="listbox" aria-label="Search suggestions" className="divide-y divide-neutral-100">
                         {acItems.map((p, idx) => {
                           const active = activeIndex === idx;
@@ -587,6 +596,21 @@ export default function HeaderActions({
                           );
                         })}
                       </ul>
+                    ) : acLoading || !acReady ? (
+                      <ul className="divide-y divide-neutral-100">
+                        {Array.from({ length: 4 }, (_, i) => (
+                          <li key={i} className="flex items-center gap-3 px-2 py-2">
+                            <div className="skeleton h-11 w-11 shrink-0 rounded-md" />
+                            <div className="min-w-0 flex-1 space-y-2"><div className="skeleton h-3 w-3/4 rounded" /><div className="skeleton h-3 w-1/3 rounded" /></div>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : acError ? (
+                      <div className="px-2 py-6 text-center">
+                        <AlertTriangle size={28} className="mx-auto text-amber-500" />
+                        <p className="mt-2 text-sm text-neutral-700">Search is temporarily unavailable. Please try again.</p>
+                        <button type="button" onClick={retryAc} className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-white"><RotateCcw size={13} /> Retry</button>
+                      </div>
                     ) : (
                       <div className="px-2 py-6 text-center">
                         <p className="text-sm font-medium text-neutral-900">No products found</p>

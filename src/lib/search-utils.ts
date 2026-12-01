@@ -120,3 +120,140 @@ export function getHighlightParts(text: string, query: string): HighlightPart[] 
   }
   return out.length ? out : [{ text, match: false }];
 }
+
+export type LocalSearchableItem = {
+  id: string;
+  name: string;
+  slug: string;
+  sku: string | null;
+  brand: string | null;
+  category: string | null;
+  image: string | null;
+  regular_price: number;
+  sale_price: number | null;
+  price: number;
+};
+
+export type IndexedLocalEntry<T extends LocalSearchableItem = LocalSearchableItem> = {
+  item: T;
+  nameL: string;
+  nameNoApos: string;
+  skuL: string;
+  skuCompact: string;
+  catL: string;
+  catNoApos: string;
+  brandL: string;
+  brandNoApos: string;
+};
+
+export function indexLocalSuggestionItem<T extends LocalSearchableItem>(item: T): IndexedLocalEntry<T> {
+  const nameL = (item.name || "").toLowerCase();
+  const skuL = (item.sku || "").toLowerCase();
+  const catL = (item.category || "").toLowerCase();
+  const brandL = (item.brand || "").toLowerCase();
+  return {
+    item,
+    nameL,
+    nameNoApos: stripApostrophes(nameL),
+    skuL,
+    skuCompact: compactSkuTerm(skuL),
+    catL,
+    catNoApos: stripApostrophes(catL),
+    brandL,
+    brandNoApos: stripApostrophes(brandL),
+  };
+}
+
+/**
+ * Synchronous sub-millisecond client matcher over cached/bootstrapped products.
+ * Mirrors PostgreSQL search scoring so local instant results closely match server ordering.
+ */
+export function matchLocalSuggestions<T extends LocalSearchableItem>(
+  entries: Iterable<IndexedLocalEntry<T>>,
+  query: string,
+  limit = 8,
+  categoryFilterName?: string | null,
+): T[] {
+  const norm = normalizeSearchQuery(query).toLowerCase();
+  if (!norm) return [];
+  const tokens = tokenizeSearchQuery(norm);
+  if (!tokens.length) return [];
+
+  const normNoApos = stripApostrophes(norm);
+  const normCompact = compactSkuTerm(norm);
+  const catFilterL = categoryFilterName ? normalizeSearchQuery(categoryFilterName).toLowerCase() : "";
+  const catFilterNoApos = catFilterL ? stripApostrophes(catFilterL) : "";
+
+  const tokenSpecs = tokens.map((tok) => ({
+    tok,
+    noApos: stripApostrophes(tok),
+    compact: compactSkuTerm(tok),
+  }));
+
+  const scored: { item: T; score: number }[] = [];
+
+  for (const e of entries) {
+    if (catFilterL) {
+      const catMatch =
+        e.catL.includes(catFilterL) ||
+        (catFilterNoApos !== "" && e.catNoApos.includes(catFilterNoApos));
+      if (!catMatch) continue;
+    }
+
+    let allMatch = true;
+    let score = 0;
+
+    for (const ts of tokenSpecs) {
+      let tokMatched = false;
+
+      if (e.skuL) {
+        if (e.skuL === ts.tok) { score += 160; tokMatched = true; }
+        else if (e.skuL.startsWith(ts.tok)) { score += 110; tokMatched = true; }
+        else if (e.skuL.includes(ts.tok)) { score += 75; tokMatched = true; }
+        else if (ts.compact && e.skuCompact.includes(ts.compact)) { score += 60; tokMatched = true; }
+      }
+
+      if (e.nameL === ts.tok || (ts.noApos && e.nameNoApos === ts.noApos)) {
+        score += 130; tokMatched = true;
+      } else if (e.nameL.startsWith(ts.tok) || (ts.noApos && e.nameNoApos.startsWith(ts.noApos))) {
+        score += 85; tokMatched = true;
+      } else if (e.nameL.includes(ts.tok) || (ts.noApos && e.nameNoApos.includes(ts.noApos))) {
+        score += 50; tokMatched = true;
+      }
+
+      if (e.catL && (e.catL.includes(ts.tok) || (ts.noApos && e.catNoApos.includes(ts.noApos)))) {
+        score += 40; tokMatched = true;
+      }
+
+      if (e.brandL && (e.brandL.includes(ts.tok) || (ts.noApos && e.brandNoApos.includes(ts.noApos)))) {
+        score += 30; tokMatched = true;
+      }
+
+      if (!tokMatched) {
+        allMatch = false;
+        break;
+      }
+    }
+
+    if (!allMatch) continue;
+
+    // Full-phrase boosts
+    if (e.skuL) {
+      if (e.skuL === norm) score += 350;
+      else if (normCompact && e.skuCompact === normCompact) score += 320;
+      else if (e.skuL.startsWith(norm)) score += 210;
+      else if (e.skuL.includes(norm)) score += 140;
+      else if (normCompact && e.skuCompact.includes(normCompact)) score += 115;
+    }
+    if (e.nameL === norm || (normNoApos && e.nameNoApos === normNoApos)) score += 280;
+    else if (e.nameL.startsWith(norm) || (normNoApos && e.nameNoApos.startsWith(normNoApos))) score += 170;
+    else if (e.nameL.includes(norm) || (normNoApos && e.nameNoApos.includes(normNoApos))) score += 100;
+
+    if (e.catL && (e.catL.includes(norm) || (normNoApos && e.catNoApos.includes(normNoApos)))) score += 70;
+
+    scored.push({ item: e.item, score });
+  }
+
+  scored.sort((a, b) => b.score - a.score || (a.item.name || "").localeCompare(b.item.name || ""));
+  return scored.slice(0, limit).map((s) => s.item);
+}

@@ -7,7 +7,7 @@ import { getSuggestedProducts } from "@/actions/catalog";
 import type { SearchSuggestion, ProductCardData } from "@/lib/data";
 import { normalizeSearchQuery } from "@/lib/search-utils";
 import { money } from "@/lib/format";
-import { useProductAutocomplete } from "@/hooks/useProductAutocomplete";
+import { useProductAutocomplete, seedLocalProducts, warmSearchBootstrap } from "@/hooks/useProductAutocomplete";
 import HighlightMatch from "./HighlightMatch";
 import SmartImage from "./SmartImage";
 
@@ -44,15 +44,34 @@ export default function SearchModal({ popular, onClose }: { popular: string[]; o
   } = useProductAutocomplete({
     query: q,
     limit: 8,
-    debounceMs: 200,
+    debounceMs: 80,
     enabled: true,
   });
 
   useEffect(() => {
     inputRef.current?.focus();
+    void warmSearchBootstrap(48);
     let live = true;
     getSuggestedProducts(8)
-      .then((p) => { if (live) setFeatured(Array.isArray(p) ? p.slice(0, 8) : []); })
+      .then((p) => {
+        if (!live) return;
+        const list = Array.isArray(p) ? p.slice(0, 8) : [];
+        setFeatured(list);
+        seedLocalProducts(
+          list.map((x) => ({
+            id: x.id,
+            name: x.name,
+            slug: x.slug,
+            sku: x.sku ?? null,
+            brand: x.brand ?? null,
+            category: null,
+            image: x.image,
+            regular_price: x.regular_price,
+            sale_price: x.sale_price,
+            price: x.price,
+          })),
+        );
+      })
       .catch(() => { if (live) setFeatured([]); })
       .finally(() => { if (live) setFeaturedLoading(false); });
     return () => { live = false; };
@@ -243,21 +262,20 @@ export default function SearchModal({ popular, onClose }: { popular: string[]; o
               <div className="max-h-[60dvh] overflow-y-auto sm:max-h-[65vh]">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 sm:px-4">
                   <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-brand">
-                    {(loading || !ready) ? (
+                    {items.length > 0 ? (
+                      <>
+                        Suggestions for “{term}” ({items.length})
+                        {loading && <Loader2 size={11} className="animate-spin text-muted" aria-label="Updating suggestions" />}
+                      </>
+                    ) : (loading || !ready) ? (
                       <>
                         <Loader2 size={12} className="animate-spin" /> Searching for “{term}”…
                       </>
-                    ) : hasError ? "Search unavailable" : items.length ? <>Suggestions for “{term}” ({items.length})</> : <>No matches</>}
+                    ) : hasError ? "Search unavailable" : <>No matches</>}
                   </h2>
-                  {ready && items.length > 0 && !hasError && <button type="button" onClick={() => submit(term)} className="group flex items-center gap-1 text-xs font-semibold text-gold-dark">View all results <ArrowRight size={13} className="transition-transform group-hover:translate-x-1" /></button>}
+                  {items.length > 0 && !hasError && <button type="button" onClick={() => submit(term)} className="group flex items-center gap-1 text-xs font-semibold text-gold-dark">View all results <ArrowRight size={13} className="transition-transform group-hover:translate-x-1" /></button>}
                 </div>
-                {loading || !ready ? <SuggestionSkeleton n={5} /> : hasError ? (
-                  <div className="px-4 py-10 text-center">
-                    <AlertTriangle size={34} className="mx-auto text-amber-500" />
-                    <p className="mt-3 text-sm font-medium text-ink">Search is temporarily unavailable. Please try again.</p>
-                    <button type="button" onClick={retry} className="btn btn-primary mt-4 !px-4 !py-2 text-xs inline-flex items-center gap-2"><RotateCcw size={14} /> Retry</button>
-                  </div>
-                ) : items.length > 0 ? (
+                {items.length > 0 ? (
                   <SuggestionList
                     items={items}
                     query={term}
@@ -267,6 +285,12 @@ export default function SearchModal({ popular, onClose }: { popular: string[]; o
                     optionRefs={optionRefs}
                     onPick={() => { remember(term); onClose(); }}
                   />
+                ) : loading || !ready ? <SuggestionSkeleton n={5} /> : hasError ? (
+                  <div className="px-4 py-10 text-center">
+                    <AlertTriangle size={34} className="mx-auto text-amber-500" />
+                    <p className="mt-3 text-sm font-medium text-ink">Search is temporarily unavailable. Please try again.</p>
+                    <button type="button" onClick={retry} className="btn btn-primary mt-4 !px-4 !py-2 text-xs inline-flex items-center gap-2"><RotateCcw size={14} /> Retry</button>
+                  </div>
                 ) : (
                   <div className="px-4 py-10 text-center">
                     <Search size={34} className="mx-auto text-brand/30" />

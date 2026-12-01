@@ -31,10 +31,10 @@ export default function AddToCart({ p, onVariantImage, hideBuyNow }: { p: P; onV
   const variant = hasVariants
     ? p.variants.find((v) => (sizes.length ? v.size === size : true) && (colors.length ? v.color === color : true)) ?? null
     : null;
-  const price = variant?.price ?? p.price;
-  const reg = variant?.regular_price ?? p.regular_price;
+  const price = variant ? variant.price : p.price;
+  const reg = variant ? variant.regular_price : p.regular_price;
   const stock = hasVariants ? variant?.stock ?? 0 : p.baseStock;
-  const off = discountPct(reg, variant?.sale_price ?? p.sale_price);
+  const off = discountPct(reg, variant ? variant.sale_price : p.sale_price);
   const optionStock = (s: string | null, c: string | null) =>
     p.variants.some((v) => (s == null || v.size === s) && (c == null || v.color === c) && v.stock > 0);
   const canBuy = hasVariants ? !variant || stock > 0 : stock > 0;

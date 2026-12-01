@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath, revalidateTag } from "next/cache";
+import { clearServerSearchCache } from "@/lib/data";
 
 function asStringArray(value: unknown): string[] {
   if (typeof value === "string" && value.trim()) return [value.trim()];
@@ -30,24 +31,32 @@ export async function POST(request: NextRequest) {
       ...asStringArray(data.tag),
       ...asStringArray(data.tags),
     ]);
-    // Always refresh core homepage/site content caches for safety when triggered by admin.
-    ["hero-banners", "homepage-bottom-carousel", "homepage-bottom-categories", "homepage-cms", "site-content"].forEach((t) => tags.add(t));
+    // Always refresh core homepage/site/product caches immediately when triggered by admin.
+    ["hero-banners", "homepage-bottom-carousel", "homepage-bottom-categories", "homepage-cms", "site-content", "products", "categories"].forEach((t) => tags.add(t));
 
     const paths = new Set<string>([
       "/",
       "/shop",
       "/categories",
+      "/search",
       ...asStringArray(data.path),
       ...asStringArray(data.paths),
     ]);
 
+    clearServerSearchCache();
     for (const tag of tags) {
-      try { revalidateTag(tag, "max"); } catch {
-        try { (revalidateTag as any)(tag); } catch {}
+      try { revalidateTag(tag, { expire: 0 }); } catch {
+        try { revalidateTag(tag, "max"); } catch {
+          try { (revalidateTag as unknown as (t: string) => void)(tag); } catch {}
+        }
       }
     }
+    try { revalidatePath("/", "layout"); } catch {}
     for (const path of paths) {
       try { revalidatePath(path); } catch {}
+    }
+    for (const dyn of ["/category/[slug]", "/product/[slug]", "/collection/[slug]"]) {
+      try { revalidatePath(dyn, "page"); } catch {}
     }
     return NextResponse.json({ success: true, revalidated: true, tags: [...tags], paths: [...paths] });
   } catch (err) {

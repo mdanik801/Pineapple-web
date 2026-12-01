@@ -10,7 +10,7 @@ import { getBanners, getCategories, getFeaturedPiecesProducts, getProductsByIds,
 import { getPublishedHomepageCms, isSectionVisible, orderedSections } from "@/lib/homepage-cms";
 import { categoryHref } from "@/lib/slug";
 
-export const revalidate = 60;
+export const revalidate = 30;
 
 function text(v: unknown, fallback = "") {
   return typeof v === "string" && v.trim() ? v.trim() : fallback;

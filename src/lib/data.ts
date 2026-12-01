@@ -2,7 +2,7 @@ import "server-only";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import { db } from "./supabase";
-import { effectivePrice } from "./format";
+import { effectivePrice, resolveProductDisplayPricing } from "./format";
 import { normalizeHeroBanners } from "./hero-banners";
 import {
   normalizeSearchQuery,
@@ -175,23 +175,7 @@ function toNum(v: unknown): number | null {
 }
 
 function resolveDisplayPricing(p: RawProduct): { regular_price: number; sale_price: number | null } {
-  const pReg = toNum(p.regular_price);
-  const pSale = toNum(p.sale_price);
-  if (pReg != null && pReg > 0) return { regular_price: pReg, sale_price: pSale != null && pSale >= 0 ? pSale : null };
-
-  const active = (p.product_variants ?? []).filter((v) => v?.status === "active");
-  const priced = active
-    .map((v) => ({ reg: toNum(v.regular_price), sale: toNum(v.sale_price) }))
-    .filter((v): v is { reg: number; sale: number | null } => v.reg != null && v.reg > 0);
-  if (priced.length) {
-    const minReg = Math.min(...priced.map((v) => v.reg));
-    const candidates = priced.filter((v) => v.reg === minReg);
-    const sales = candidates.map((v) => (v.sale != null && v.sale >= 0 && v.sale < v.reg ? v.sale : null)).filter((v): v is number => v != null);
-    const sale = sales.length ? Math.min(...sales) : null;
-    return { regular_price: minReg, sale_price: sale };
-  }
-
-  return { regular_price: pReg ?? 0, sale_price: pSale };
+  return resolveProductDisplayPricing(p);
 }
 
 async function toCards(rows: RawProduct[]): Promise<ProductCardData[]> {
@@ -287,7 +271,7 @@ export const getCategories = unstable_cache(async (): Promise<Category[]> => {
     ...c,
     image_url: c.image_url || (c.parent_id ? parentImageMap.get(String(c.parent_id)) || null : null),
   }));
-}, ["site-categories-v3"], { revalidate: SITE_CONTENT_REVALIDATE, tags: ["site-content"] });
+}, ["site-categories-v4"], { revalidate: SITE_CONTENT_REVALIDATE, tags: ["site-content", "categories", "products"] });
 
 /**
  * Customer-facing navigation categories: returns all active categories configured by Admin.
@@ -296,7 +280,7 @@ export const getCategories = unstable_cache(async (): Promise<Category[]> => {
  */
 export const getNavigationCategories = unstable_cache(async (): Promise<Category[]> => {
   return await getCategories();
-}, ["site-nav-categories-v3"], { revalidate: SITE_CONTENT_REVALIDATE, tags: ["site-content"] });
+}, ["site-nav-categories-v4"], { revalidate: SITE_CONTENT_REVALIDATE, tags: ["site-content", "categories", "products"] });
 
 export const getSettings = unstable_cache(async () => {
   const { data } = await db
@@ -484,8 +468,7 @@ export async function listProducts(o: ListOpts = {}): Promise<{ products: Produc
       if (esc) base = base.or(`name.ilike.${val},sku.ilike.${val},slug.ilike.${val}`);
     }
   }
-  if (o.min != null) base = base.gte("regular_price", o.min);
-  if (o.max != null) base = base.lte("regular_price", o.max);
+  const hasResolvedPriceQuery = o.min != null || o.max != null || o.sort === "price-asc" || o.sort === "price-desc";
   if (o.flag === "new") base = base.eq("is_new_arrival", true);
   if (o.flag === "featured") base = base.eq("is_featured", true);
   if (o.flag === "trending") base = base.eq("is_trending", true);
@@ -511,13 +494,41 @@ export async function listProducts(o: ListOpts = {}): Promise<{ products: Produc
     // Pinned active/published products appear first within current listing context; others keep existing sort.
     base = base.order("show_first", { ascending: false, nullsFirst: false })
       .order("show_first_order", { ascending: false, nullsFirst: false });
+
+    const from = (page - 1) * limit;
+    if (hasResolvedPriceQuery) {
+      // Variable bulk products may have regular_price = 0 on products table while variant rows carry prices.
+      // Filter/sort using canonical resolved selling prices so those products remain discoverable and accurately ordered.
+      const { data, error } = await base.order("created_at", { ascending: false }).range(0, 999);
+      if (error) throw error;
+      let matched = (data ?? []) as unknown as RawProduct[];
+      if (o.min != null || o.max != null) {
+        matched = matched.filter((r) => {
+          const price = effectiveSellingPriceNum(r);
+          if (o.min != null && price < o.min) return false;
+          if (o.max != null && price > o.max) return false;
+          return true;
+        });
+      }
+      if (o.sort === "price-asc" || o.sort === "price-desc") {
+        const dir = o.sort === "price-asc" ? 1 : -1;
+        matched.sort((a, b) => {
+          const sfDiff = (b.show_first ? 1 : 0) - (a.show_first ? 1 : 0);
+          if (sfDiff !== 0) return sfDiff;
+          const sfoDiff = (Number(b.show_first_order) || 0) - (Number(a.show_first_order) || 0);
+          if (sfoDiff !== 0) return sfoDiff;
+          return (effectiveSellingPriceNum(a) - effectiveSellingPriceNum(b)) * dir;
+        });
+      }
+      const total = matched.length;
+      const sliced = matched.slice(from, from + limit);
+      return { products: await toCards(sliced), total, pages: Math.max(1, Math.ceil(total / limit)) };
+    }
+
     switch (o.sort) {
-      case "price-asc": base = base.order("regular_price", { ascending: true }); break;
-      case "price-desc": base = base.order("regular_price", { ascending: false }); break;
       case "name": base = base.order("name", { ascending: true }); break;
       default: base = base.order("created_at", { ascending: false });
     }
-    const from = (page - 1) * limit;
     const { data, count, error } = await base.range(from, from + limit - 1);
     if (error) throw error;
     return { products: await toCards((data ?? []) as unknown as RawProduct[]), total: count ?? 0, pages: Math.max(1, Math.ceil((count ?? 0) / limit)) };
@@ -624,15 +635,21 @@ export const getProductDetail = cache(async (slug: string) => {
       color_code?: string | null;
       color_hex?: string | null;
     };
+    const displayPricing = resolveDisplayPricing({
+      ...raw,
+      product_variants: (vars ?? []) as RawProduct["product_variants"],
+    });
     const variants: Variant[] = ((vars ?? []) as RawVariantRow[]).map((v) => {
       const colorName = variantColorName(v) || v.color || null;
       const colorValue = extractExplicitColorValue(v?.attributes, v?.color_code || v?.color_hex || null);
-      const reg = Number(v.regular_price);
-      const sale = v.sale_price == null ? null : Number(v.sale_price);
+      const hasVariantPrice = (toNum(v.regular_price) ?? 0) > 0 || (toNum(v.sale_price) ?? 0) > 0;
+      const vPricing = hasVariantPrice
+        ? resolveProductDisplayPricing({ regular_price: v.regular_price, sale_price: v.sale_price })
+        : displayPricing;
       return {
         id: v.id, sku: v.sku, size: v.size, color: colorName,
-        regular_price: reg, sale_price: sale,
-        price: effectivePrice(reg, sale),
+        regular_price: vPricing.regular_price, sale_price: vPricing.sale_price,
+        price: effectivePrice(vPricing.regular_price, vPricing.sale_price),
         image_url: validProductImage(v.image_url), stock: avail(v.id),
         color_value: colorValue,
         attributes: (v?.attributes && typeof v.attributes === "object") ? v.attributes : null,
@@ -645,9 +662,9 @@ export const getProductDetail = cache(async (slug: string) => {
       id: raw.id, name: raw.name, slug: raw.slug, sku: raw.sku || "",
       description: raw.description, short_description: raw.short_description,
       seo_title: raw.seo_title, seo_description: raw.seo_description,
-      regular_price: Number(raw.regular_price),
-      sale_price: raw.sale_price == null ? null : Number(raw.sale_price),
-      price: effectivePrice(raw.regular_price, raw.sale_price),
+      regular_price: displayPricing.regular_price,
+      sale_price: displayPricing.sale_price,
+      price: effectivePrice(displayPricing.regular_price, displayPricing.sale_price),
       images: pickImages(raw), brand: brandNameOf(raw) ?? brand, category: raw.categories,
       variants, stock: variants.length ? variants.reduce((s, v) => s + v.stock, 0) : baseStock,
       baseStock,
@@ -733,7 +750,7 @@ export const inStockSet = unstable_cache(async (): Promise<Set<string>> => {
     logSearchError("inStockSet", e);
     return new Set();
   }
-}, ["site-instock-set-v1"], { revalidate: SITE_CONTENT_REVALIDATE, tags: ["site-content"] });
+}, ["site-instock-set-v2"], { revalidate: SITE_CONTENT_REVALIDATE, tags: ["site-content", "products"] });
 
 // --- Fast search suggestions (lightweight, DB-filtered, bounded) -------------
 export type SearchSuggestion = {
@@ -773,6 +790,30 @@ type FastSuggestionRow = {
   price?: number | string | null;
 };
 
+function mapFastSuggestionRow(r: FastSuggestionRow): SearchSuggestion {
+  const pricing = resolveProductDisplayPricing({
+    regular_price: r.regular_price ?? r.price ?? 0,
+    sale_price: r.sale_price,
+  });
+  const canonicalPrice = effectivePrice(pricing.regular_price, pricing.sale_price);
+  const computed = r.price == null ? canonicalPrice : Number(r.price);
+  const price = canonicalPrice > 0
+    ? canonicalPrice
+    : (Number.isFinite(computed) && computed > 0 ? computed : 0);
+  return {
+    id: String(r.id),
+    name: String(r.name || "Unnamed product"),
+    slug: String(r.slug),
+    sku: r.sku ?? null,
+    brand: r.brand ?? null,
+    category: r.category ?? null,
+    image: validProductImage(r.image),
+    regular_price: pricing.regular_price,
+    sale_price: pricing.sale_price,
+    price,
+  };
+}
+
 async function fetchFastSearchSuggestions(
   query: string,
   limit: number,
@@ -790,23 +831,7 @@ async function fetchFastSearchSuggestions(
     }
     return (data as FastSuggestionRow[])
       .filter((r) => Boolean(r?.id && r?.slug))
-      .map((r) => {
-        const reg = Number(r.regular_price ?? 0) || 0;
-        const sale = r.sale_price == null ? null : Number(r.sale_price);
-        const computed = r.price == null ? effectivePrice(reg, sale) : Number(r.price);
-        return {
-          id: String(r.id),
-          name: String(r.name || "Unnamed product"),
-          slug: String(r.slug),
-          sku: r.sku ?? null,
-          brand: r.brand ?? null,
-          category: r.category ?? null,
-          image: validProductImage(r.image),
-          regular_price: reg,
-          sale_price: sale != null && Number.isFinite(sale) ? sale : null,
-          price: Number.isFinite(computed) ? computed : effectivePrice(reg, sale),
-        };
-      });
+      .map(mapFastSuggestionRow);
   } catch (e) {
     logSearchError("rpc.search_product_suggestions_fast.exception", e, { query });
     return null;
@@ -869,6 +894,39 @@ async function fetchProductsOrderedByIds(ids: string[], selectCols: string): Pro
   return ids.map((id) => byId.get(id)).filter((r): r is RawProduct => !!r);
 }
 
+async function hydrateZeroPricedSuggestions(items: SearchSuggestion[]): Promise<SearchSuggestion[]> {
+  const missingIds = items.filter((i) => !(Number(i.price) > 0)).map((i) => i.id);
+  if (!missingIds.length) return items;
+  try {
+    const { data } = await db
+      .from("product_variants")
+      .select("product_id,regular_price,sale_price,status")
+      .in("product_id", missingIds);
+    const byProd = new Map<string, { regular_price?: number | null; sale_price?: number | null; status?: string | null }[]>();
+    for (const v of (data ?? []) as { product_id: string; regular_price?: number | null; sale_price?: number | null; status?: string | null }[]) {
+      const list = byProd.get(v.product_id) ?? [];
+      list.push(v);
+      byProd.set(v.product_id, list);
+    }
+    return items.map((item) => {
+      if (Number(item.price) > 0) return item;
+      const pricing = resolveProductDisplayPricing({
+        regular_price: item.regular_price,
+        sale_price: item.sale_price,
+        product_variants: byProd.get(item.id) ?? [],
+      });
+      return {
+        ...item,
+        regular_price: pricing.regular_price,
+        sale_price: pricing.sale_price,
+        price: effectivePrice(pricing.regular_price, pricing.sale_price),
+      };
+    });
+  } catch {
+    return items;
+  }
+}
+
 const searchSuggestionsCached = unstable_cache(
   async (query: string, limit: number, categoryIdsKey: string): Promise<SearchSuggestion[]> => {
     const normalizedQuery = normalizeSearchQuery(query);
@@ -878,7 +936,7 @@ const searchSuggestionsCached = unstable_cache(
 
     // Single-round-trip RPC path: returns ranked active suggestions with thumbnail & pricing directly
     const fast = await fetchFastSearchSuggestions(normalizedQuery, safeLimit, categoryIds);
-    if (fast !== null) return fast.slice(0, safeLimit);
+    if (fast !== null) return await hydrateZeroPricedSuggestions(fast.slice(0, safeLimit));
 
     // Secondary RPC + ID hydration path
     const ranked = await fetchRankedSearchProductIds(normalizedQuery, {
@@ -897,9 +955,35 @@ const searchSuggestionsCached = unstable_cache(
     const candidates = await fetchSearchCandidatesFallback(normalizedQuery, effectiveTokens, categoryIds);
     return toSuggestionCards(candidates.slice(0, safeLimit));
   },
-  ["search-suggestions-v4"],
-  { revalidate: 30, tags: ["site-content"] },
+  ["search-suggestions-v6"],
+  { revalidate: 30, tags: ["site-content", "products"] },
 );
+
+const SERVER_SUGGESTION_MAX_ENTRIES = 400;
+const SERVER_SUGGESTION_FRESH_MS = 20_000;
+const SERVER_SUGGESTION_STALE_MS = 60_000;
+
+type ServerSuggestionCacheEntry = {
+  items: SearchSuggestion[];
+  fetchedAt: number;
+  revalidating?: boolean;
+};
+
+const SERVER_SUGGESTION_MEM_CACHE = new Map<string, ServerSuggestionCacheEntry>();
+
+export function clearServerSearchCache() {
+  SERVER_SUGGESTION_MEM_CACHE.clear();
+}
+
+function writeServerSuggestionMemCache(key: string, items: SearchSuggestion[]) {
+  if (SERVER_SUGGESTION_MEM_CACHE.has(key)) SERVER_SUGGESTION_MEM_CACHE.delete(key);
+  SERVER_SUGGESTION_MEM_CACHE.set(key, { items, fetchedAt: Date.now(), revalidating: false });
+  while (SERVER_SUGGESTION_MEM_CACHE.size > SERVER_SUGGESTION_MAX_ENTRIES) {
+    const oldest = SERVER_SUGGESTION_MEM_CACHE.keys().next().value;
+    if (!oldest) break;
+    SERVER_SUGGESTION_MEM_CACHE.delete(oldest);
+  }
+}
 
 export async function searchSuggestions(opts: {
   q: string; limit?: number; categoryIds?: string[];
@@ -908,14 +992,71 @@ export async function searchSuggestions(opts: {
   const limit = Math.max(1, Math.min(12, opts.limit ?? 8));
   const categoryIdsKey = (opts.categoryIds ?? []).filter(Boolean).sort().join(",");
   if (!query) return { products: [], total: 0, pages: 1, error: null, query, unavailable: false, suggestions: [] };
+
+  const memKey = `${query.toLowerCase()}|${limit}|${categoryIdsKey}`;
+  const now = Date.now();
+  const cached = SERVER_SUGGESTION_MEM_CACHE.get(memKey);
+
+  if (cached) {
+    const age = now - cached.fetchedAt;
+    if (age < SERVER_SUGGESTION_FRESH_MS) {
+      return { products: [], total: cached.items.length, pages: 1, error: null, query, unavailable: false, suggestions: cached.items };
+    }
+    if (age < SERVER_SUGGESTION_STALE_MS) {
+      if (!cached.revalidating) {
+        cached.revalidating = true;
+        void searchSuggestionsCached(query.toLowerCase(), limit, categoryIdsKey)
+          .then((fresh) => { writeServerSuggestionMemCache(memKey, fresh); })
+          .catch(() => { cached.revalidating = false; });
+      }
+      return { products: [], total: cached.items.length, pages: 1, error: null, query, unavailable: false, suggestions: cached.items };
+    }
+    SERVER_SUGGESTION_MEM_CACHE.delete(memKey);
+  }
+
   try {
     const suggestions = await searchSuggestionsCached(query.toLowerCase(), limit, categoryIdsKey);
+    writeServerSuggestionMemCache(memKey, suggestions);
     return { products: [], total: suggestions.length, pages: 1, error: null, query, unavailable: false, suggestions };
   } catch (e) {
     logSearchError("searchSuggestions", e, { query });
     return { products: [], total: 0, pages: 1, error: "Search is temporarily unavailable. Please try again.", query, unavailable: true, suggestions: [] };
   }
 }
+
+export const getSearchBootstrapProducts = unstable_cache(
+  async (limit = 48): Promise<SearchSuggestion[]> => {
+    const safeLimit = Math.max(1, Math.min(60, Number(limit) || 48));
+    try {
+      const { data, error } = await db.rpc("search_bootstrap_products_fast", { p_limit: safeLimit });
+      if (!error && Array.isArray(data)) {
+        const mapped = (data as FastSuggestionRow[])
+          .filter((r) => Boolean(r?.id && r?.slug))
+          .map(mapFastSuggestionRow);
+        return await hydrateZeroPricedSuggestions(mapped);
+      }
+    } catch (e) {
+      logSearchError("getSearchBootstrapProducts.rpc", e);
+    }
+    try {
+      const { data, error } = await db
+        .from("products")
+        .select(SEARCH_SUGGESTION_COLS)
+        .eq("status", "published")
+        .is("deleted_at", null)
+        .order("show_first", { ascending: false, nullsFirst: false })
+        .order("is_featured", { ascending: false, nullsFirst: false })
+        .order("created_at", { ascending: false })
+        .limit(safeLimit);
+      if (error || !Array.isArray(data)) return [];
+      return toSuggestionCards(data as unknown as RawProduct[]);
+    } catch {
+      return [];
+    }
+  },
+  ["search-bootstrap-v2"],
+  { revalidate: 30, tags: ["site-content", "products"] },
+);
 
 export const getPopularSuggestedProducts = unstable_cache(
   async (limit = 8): Promise<ProductCardData[]> => {
@@ -929,8 +1070,8 @@ export const getPopularSuggestedProducts = unstable_cache(
       return [];
     }
   },
-  ["search-popular-products-v1"],
-  { revalidate: 60, tags: ["site-content"] },
+  ["search-popular-products-v2"],
+  { revalidate: 30, tags: ["site-content", "products"] },
 );
 
 // --- Universal Search -------------------------------------------------------
@@ -1162,8 +1303,8 @@ const fetchSearchCandidatesCached = unstable_cache(
 
     return await fetchSearchCandidatesFallback(normalizedQuery, tokens, categoryIds, colId);
   },
-  ["search-universal-v2"],
-  { revalidate: 30, tags: ["site-content"] },
+  ["search-universal-v3"],
+  { revalidate: 30, tags: ["site-content", "products"] },
 );
 
 const fetchSearchCandidates = cache(async (query: string, tokensKey: string, categoryKey: string, collectionId: string) => {
