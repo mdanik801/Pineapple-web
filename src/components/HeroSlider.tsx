@@ -23,24 +23,28 @@ type B = {
   layout_config?: BannerLayoutConfig | null;
 };
 
-const DUR = 1200; // ms, must match shutter animation length
+const DUR = 900; // ms, must match bannerSlideIn animation duration
 
 export default function HeroSlider({ banners, ariaLabel = "Featured", priority = true }: { banners: B[]; ariaLabel?: string; priority?: boolean }) {
   const n = banners.length;
   const [i, setI] = useState(0);
   const [prev, setPrev] = useState<number | null>(null);
+  const [hasTransitioned, setHasTransitioned] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const touch = useRef<number | null>(null);
 
   const cur = useRef(0);
   const go = useCallback((to: number) => {
     if (to === cur.current) return;
+    setHasTransitioned(true);
     setPrev(cur.current);
     cur.current = to;
     setI(to);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setPrev(null), DUR + 50);
   }, []);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
 
   useEffect(() => {
     if (n < 2) return;
@@ -69,11 +73,11 @@ export default function HeroSlider({ banners, ariaLabel = "Featured", priority =
         const active = k === i;
         const leaving = k === prev;
         const title = b.title.trim();
-        const motion = prev === null && active ? "" : active ? "[animation:shutterOpen_1.2s_cubic-bezier(.77,0,.18,1)_both]" : leaving ? "[animation:shutterClose_1.2s_cubic-bezier(.77,0,.18,1)_forwards]" : "";
+        const motion = active && hasTransitioned ? "[animation:bannerSlideIn_900ms_cubic-bezier(0.22,1,0.36,1)_both]" : "";
         const desktopSrc = b.image_url || b.mobile_image_url;
         const mobileSrc = b.mobile_image_url || b.image_url;
         const layout = b.layout_config || null;
-        const textMotion = active && prev !== null ? "[animation:textIn_.9s_.55s_cubic-bezier(.22,1,.36,1)_both]" : "";
+        const textMotion = active && hasTransitioned ? "[animation:textIn_750ms_150ms_cubic-bezier(0.22,1,0.36,1)_both]" : "";
         const safeCtaHref =
           b.cta_link && (b.cta_link.startsWith("/") || b.cta_link.startsWith("http://") || b.cta_link.startsWith("https://"))
             ? b.cta_link
@@ -168,10 +172,17 @@ export default function HeroSlider({ banners, ariaLabel = "Featured", priority =
         };
 
         return (
-          <div key={b.id} aria-hidden={!active} data-banner-id={b.id} className={`absolute inset-0 will-change-[clip-path] ${active ? "z-[1]" : leaving ? "z-[2]" : "invisible z-0"} ${motion}`}>
-            <div className={`absolute inset-0 ${active && prev !== null ? "[animation:kenburns_6s_ease-out_both]" : ""}`}>
-              <SmartImage src={desktopSrc} alt={title || "Pineapple banner"} priority={priority && k === 0} sizes="(min-width: 640px) 100vw, 0px" className="hidden object-cover sm:block" />
-              <SmartImage src={mobileSrc} alt="" priority={priority && k === 0} sizes="(max-width: 639px) 100vw, 0px" className="object-cover object-top sm:hidden" />
+          <div
+            key={b.id}
+            aria-hidden={!active}
+            data-banner-id={b.id}
+            className={`absolute inset-0 overflow-hidden will-change-[opacity] ${
+              active ? "visible z-[2] opacity-100" : leaving ? "visible z-[1] opacity-100 pointer-events-none" : "invisible z-0 opacity-0 pointer-events-none"
+            } ${motion}`}
+          >
+            <div className="absolute inset-0">
+              <SmartImage src={desktopSrc} alt={title || "Pineapple banner"} priority={priority && k === 0} loading="eager" sizes="(min-width: 640px) 100vw, 0px" className="hidden object-cover object-center sm:block" />
+              <SmartImage src={mobileSrc} alt="" priority={priority && k === 0} loading="eager" sizes="(max-width: 639px) 100vw, 0px" className="object-cover object-top sm:hidden" />
             </div>
             {layout ? (
               <>

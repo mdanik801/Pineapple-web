@@ -155,7 +155,8 @@ h1, h2, h3, h4, h5, h6, button, input, select, textarea, label, a {
 @keyframes shutterClose { from { clip-path: inset(0 0 0 0); } to { clip-path: inset(0 50% 0 50%); } }
 @keyframes shutterOpen { from { clip-path: inset(0 14% 0 14%); transform: scale(1.06); } to { clip-path: inset(0 0 0 0); transform: scale(1); } }
 @keyframes kenburns { from { transform: scale(1.12); } to { transform: scale(1); } }
-@keyframes textIn { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
+@keyframes bannerSlideIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes textIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 @keyframes megaIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 
 .nav-link { position: relative; }

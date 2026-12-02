@@ -8,6 +8,7 @@ export default function SmartImage({
   className,
   sizes = "(max-width:768px) 50vw, 25vw",
   priority,
+  loading,
   fill = true,
   width,
   height,
@@ -17,6 +18,7 @@ export default function SmartImage({
   className?: string;
   sizes?: string;
   priority?: boolean;
+  loading?: "eager" | "lazy";
   fill?: boolean;
   width?: number;
   height?: number;
@@ -33,6 +35,7 @@ export default function SmartImage({
       sizes={sizes}
       className={className}
       priority={priority}
+      loading={priority ? undefined : loading}
       unoptimized={unopt}
       onError={() => {
         if (!error) setError(true);
@@ -46,6 +49,7 @@ export default function SmartImage({
       height={height ?? 500}
       className={className}
       priority={priority}
+      loading={priority ? undefined : loading}
       unoptimized={unopt}
       onError={() => {
         if (!error) setError(true);
