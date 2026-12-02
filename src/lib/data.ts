@@ -4,6 +4,7 @@ import { cache } from "react";
 import { db } from "./supabase";
 import { effectivePrice, resolveProductDisplayPricing } from "./format";
 import { normalizeHeroBanners } from "./hero-banners";
+import { normalizeBannerLayoutConfig, type BannerLayoutConfig } from "./banner-layout";
 import {
   normalizeSearchQuery,
   tokenizeSearchQuery,
@@ -62,6 +63,7 @@ export type HomepageBottomCarouselItem = {
   mobile_image_url: string | null;
   active: true;
   sort_order: number | null;
+  layout_config?: BannerLayoutConfig | null;
 };
 
 const PRODUCT_COLS =
@@ -331,7 +333,7 @@ export const getBanners = unstable_cache(async () => {
     const nowIso = new Date().toISOString();
     const { data: rows, error } = await db
       .from("homepage_banners")
-      .select("id,title,subtitle,description,image_url,mobile_image_url,cta_text,cta_link,button_text,button_url,display_order,is_active,start_date,end_date")
+      .select("id,title,subtitle,description,image_url,mobile_image_url,cta_text,cta_link,button_text,button_url,display_order,is_active,start_date,end_date,layout_config")
       .order("display_order", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: true });
     if (!error && Array.isArray(rows) && rows.length > 0) {
@@ -339,7 +341,7 @@ export const getBanners = unstable_cache(async () => {
         id?: unknown; title?: unknown; subtitle?: unknown; description?: unknown;
         image_url?: unknown; mobile_image_url?: unknown; cta_text?: unknown; cta_link?: unknown;
         button_text?: unknown; button_url?: unknown; display_order?: unknown;
-        is_active?: unknown; start_date?: unknown; end_date?: unknown;
+        is_active?: unknown; start_date?: unknown; end_date?: unknown; layout_config?: unknown;
       };
       const mapped = (rows as BannerRow[])
         .filter((r) => r && r.is_active !== false)
@@ -361,6 +363,7 @@ export const getBanners = unstable_cache(async () => {
           cta_link: r.cta_link ?? r.button_url ?? null,
           active: r.is_active !== false,
           display_order: r.display_order ?? null,
+          layout_config: r.layout_config ?? null,
         }));
       const normalized = normalizeHeroBanners(mapped, allowedImageHost);
       if (normalized.length > 0) return normalized;
@@ -406,6 +409,7 @@ function normalizeHomepageBottomCarousel(value: unknown): HomepageBottomCarousel
         mobile_image_url: typeof row.mobile_image_url === "string" && row.mobile_image_url.trim() ? row.mobile_image_url.trim() : null,
         active: true as const,
         sort_order: typeof order === "number" && Number.isFinite(order) ? order : null,
+        layout_config: normalizeBannerLayoutConfig(row.layout_config),
       };
     });
 }

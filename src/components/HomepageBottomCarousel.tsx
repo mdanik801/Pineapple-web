@@ -17,6 +17,7 @@ export default async function HomepageBottomCarousel() {
         mobile_image_url: item.mobile_image_url || null,
         cta_text: item.button_text || null,
         cta_link: item.button_url || null,
+        layout_config: item.layout_config || null,
       }))}
     />
   );

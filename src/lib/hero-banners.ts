@@ -1,3 +1,5 @@
+import { normalizeBannerLayoutConfig, type BannerLayoutConfig } from "@/lib/banner-layout";
+
 export type HeroSettings = {
   background?: {
     image_url?: string | null;
@@ -35,6 +37,7 @@ export type HeroBanner = {
   cta_text: string | null;
   cta_link: string | null;
   settings?: HeroSettings | null;
+  layout_config?: BannerLayoutConfig | null;
 };
 
 type JsonObject = Record<string, unknown>;
@@ -66,6 +69,7 @@ function safeLink(value: unknown): string | null {
   const link = text(value);
   if (!link) return null;
   if (link.startsWith("/") && !link.startsWith("//")) return link;
+  if (link.startsWith("#") && link.length > 1) return `/${link}`;
 
   try {
     const url = new URL(link);
@@ -93,7 +97,12 @@ export function normalizeHeroBanners(contentData: unknown, allowedImageHost?: st
     if (!isObject(value) || isDeleted(value)) return [];
 
     const isLegacy = value === legacyBanner;
-    const active = isLegacy && value.active === undefined ? value.is_active !== false : value.active === true;
+    const active =
+      value.active !== undefined
+        ? value.active === true
+        : isLegacy || value.is_active !== undefined
+        ? value.is_active !== false
+        : true;
     const status = text(value.status)?.toLowerCase();
     if (!active || status === "inactive") return [];
 
@@ -104,6 +113,7 @@ export function normalizeHeroBanners(contentData: unknown, allowedImageHost?: st
     const headline = text(value.headline) ?? text(value.title) ?? "";
     const title = /[\p{L}\p{N}]/u.test(headline) ? headline : "";
     const settings = isObject(value.settings) ? (value.settings as HeroSettings) : null;
+    const layout_config = normalizeBannerLayoutConfig(value.layout_config);
     return [{
       id: text(value.id) ?? `hero-banner-${index}`,
       title,
@@ -111,9 +121,10 @@ export function normalizeHeroBanners(contentData: unknown, allowedImageHost?: st
       description: text(value.description),
       image_url: image,
       mobile_image_url: imageSource(value.mobile_image_url),
-      cta_text: text(value.cta_text),
-      cta_link: safeLink(value.cta_link),
+      cta_text: text(value.cta_text) ?? text(value.button_text),
+      cta_link: safeLink(value.cta_link ?? value.button_url),
       settings,
+      layout_config,
     }];
   });
 }
