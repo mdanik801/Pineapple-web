@@ -2,7 +2,7 @@
 import { randomInt } from "node:crypto";
 import { db } from "@/lib/supabase";
 import { getCustomer, createSession } from "@/lib/session";
-import { createCustomer, BD_PHONE, linkGuestOrders } from "@/lib/customers";
+import { createCustomer, BD_PHONE, linkGuestOrders, recalculateCustomerStats } from "@/lib/customers";
 import { effectivePrice, resolveProductDisplayPricing } from "@/lib/format";
 import { getShippingZones } from "@/lib/data";
 
@@ -114,6 +114,10 @@ export async function placeOrderAction(input: OrderInput): Promise<OrderResult> 
       payment_method: "cod", gross_amount: total, gateway_fee: 0, status: "pending",
     }),
   ]);
+
+  if (me) {
+    await recalculateCustomerStats(me.id);
+  }
 
   if (me && input.saveAddress) {
     const { count } = await db.from("customer_addresses").select("id", { count: "exact", head: true }).eq("customer_id", me.id);

@@ -1,17 +1,47 @@
 import "server-only";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import { db } from "./supabase";
 
 const COOKIE = "pa_session";
-const devSecret = process.env.NODE_ENV === "development" && !process.env.AUTH_SECRET
-  ? randomBytes(32).toString("base64url")
-  : undefined;
-const key = () => {
-  const secret = process.env.AUTH_SECRET || devSecret;
-  return secret ? new TextEncoder().encode(secret) : null;
-};
+const devSecret =
+  process.env.NODE_ENV === "development" && !process.env.AUTH_SECRET
+    ? randomBytes(32).toString("base64url")
+    : undefined;
+
+let warnedDerivedSecret = false;
+
+function getSigningKey(): Uint8Array | null {
+  const explicitSecret =
+    process.env.AUTH_SECRET?.trim() ||
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.NEXTAUTH_SECRET?.trim() ||
+    process.env.JWT_SECRET?.trim();
+
+  if (explicitSecret) {
+    return new TextEncoder().encode(explicitSecret);
+  }
+
+  // Fallback to a domain-separated HMAC digest derived from the server-only key
+  // so production registration/login never crashes if AUTH_SECRET wasn't provisioned yet.
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (serviceKey) {
+    if (!warnedDerivedSecret && process.env.NODE_ENV === "production") {
+      warnedDerivedSecret = true;
+      console.warn(
+        "[session] AUTH_SECRET env var is not configured; using server-derived signing key."
+      );
+    }
+    return new Uint8Array(
+      createHmac("sha256", "pineapple:customer-session:v1")
+        .update(serviceKey)
+        .digest()
+    );
+  }
+
+  return devSecret ? new TextEncoder().encode(devSecret) : null;
+}
 
 export type Customer = {
   id: string;
@@ -27,8 +57,10 @@ export type Customer = {
 };
 
 export async function createSession(customerId: string) {
-  const signingKey = key();
-  if (!signingKey) throw new Error("AUTH_SECRET is required to create customer sessions.");
+  const signingKey = getSigningKey();
+  if (!signingKey) {
+    throw new Error("Session signing key is unavailable.");
+  }
   const token = await new SignJWT({ sub: customerId })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -49,7 +81,7 @@ export async function destroySession() {
 
 export async function getCustomer(): Promise<Customer | null> {
   const token = (await cookies()).get(COOKIE)?.value;
-  const signingKey = key();
+  const signingKey = getSigningKey();
   if (!token || !signingKey) return null;
   try {
     const { payload } = await jwtVerify(token, signingKey);

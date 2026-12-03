@@ -4,7 +4,7 @@ import { db } from "@/lib/supabase";
 import { getShippingZones } from "@/lib/data";
 import CheckoutForm from "@/components/CheckoutForm";
 
-export const metadata: Metadata = { title: "Checkout" };
+export const metadata: Metadata = { title: "Checkout", robots: { index: false, follow: false } };
 
 export default async function Checkout({ searchParams }: { searchParams: Promise<{ buy?: string }> }) {
   const [me, zones, sp] = await Promise.all([getCustomer(), getShippingZones(), searchParams]);

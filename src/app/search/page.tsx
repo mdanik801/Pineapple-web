@@ -12,7 +12,10 @@ import { normalizeSearchQuery } from "@/lib/search-utils";
 import { normalizeSlugPathSegment } from "@/lib/slug";
 import { AlertTriangle, RotateCcw, Search } from "lucide-react";
 
-export const metadata: Metadata = { title: "Search" };
+export const metadata: Metadata = {
+  title: "Search Products",
+  robots: { index: false, follow: true },
+};
 
 type SP = { q?: string; cat?: string; category?: string; avail?: string; min?: string; max?: string; size?: string; sort?: string; page?: string; tab?: string };
 

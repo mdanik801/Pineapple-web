@@ -6,6 +6,8 @@ const supabaseHost = process.env.NEXT_PUBLIC_SUPABASE_URL
 
 const nextConfig: NextConfig = {
   compress: true,
+  // Ensure SSR responses resolve metadata before streaming so SEO crawlers & HTTP checks receive <head> tags and true 404/redirect status codes.
+  htmlLimitedBots: /.*/,
   experimental: {
     // Keep static shell caching reasonable while ensuring dynamic product/category/PDP routes stay fresh.
     staleTimes: {

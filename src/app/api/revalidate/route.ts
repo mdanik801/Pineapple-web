@@ -39,6 +39,9 @@ export async function POST(request: NextRequest) {
       "/shop",
       "/categories",
       "/search",
+      "/sitemap.xml",
+      "/robots.txt",
+      "/manifest.webmanifest",
       ...asStringArray(data.path),
       ...asStringArray(data.paths),
     ]);

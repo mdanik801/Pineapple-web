@@ -3,7 +3,7 @@ import AuthShell from "@/components/AuthShell";
 import { LoginForm } from "@/components/AuthForms";
 import { getCustomer } from "@/lib/session";
 
-export const metadata = { title: "Sign in" };
+export const metadata = { title: "Sign in", robots: { index: false, follow: false } };
 
 export default async function Login({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   const { next = "/account" } = await searchParams;

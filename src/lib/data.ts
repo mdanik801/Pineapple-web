@@ -21,6 +21,10 @@ const SITE_CONTENT_REVALIDATE = 60;
 export type Category = {
   id: string; name: string; slug: string; description: string | null;
   image_url: string | null; parent_id: string | null; display_order: number | null;
+  seo_title?: string | null; seo_description?: string | null; seo_keywords?: string | null;
+  canonical_url?: string | null; og_title?: string | null; og_description?: string | null;
+  og_image?: string | null; image_alt_text?: string | null; noindex?: boolean | null;
+  updated_at?: string | null;
 };
 
 export type ProductCardData = {
@@ -205,7 +209,7 @@ async function toCards(rows: RawProduct[]): Promise<ProductCardData[]> {
 export const getCategories = unstable_cache(async (): Promise<Category[]> => {
   const { data: catData, error: catError } = await db
     .from("categories")
-    .select("id,name,slug,description,image_url,parent_id,display_order")
+    .select("id,name,slug,description,image_url,parent_id,display_order,seo_title,seo_description,seo_keywords,canonical_url,og_title,og_description,og_image,image_alt_text,noindex,updated_at")
     .eq("status", "active")
     .order("display_order", { ascending: true, nullsFirst: false })
     .order("name");
@@ -273,7 +277,7 @@ export const getCategories = unstable_cache(async (): Promise<Category[]> => {
     ...c,
     image_url: c.image_url || (c.parent_id ? parentImageMap.get(String(c.parent_id)) || null : null),
   }));
-}, ["site-categories-v4"], { revalidate: SITE_CONTENT_REVALIDATE, tags: ["site-content", "categories", "products"] });
+}, ["site-categories-v5"], { revalidate: SITE_CONTENT_REVALIDATE, tags: ["site-content", "categories", "products"] });
 
 /**
  * Customer-facing navigation categories: returns all active categories configured by Admin.
@@ -282,17 +286,17 @@ export const getCategories = unstable_cache(async (): Promise<Category[]> => {
  */
 export const getNavigationCategories = unstable_cache(async (): Promise<Category[]> => {
   return await getCategories();
-}, ["site-nav-categories-v4"], { revalidate: SITE_CONTENT_REVALIDATE, tags: ["site-content", "categories", "products"] });
+}, ["site-nav-categories-v5"], { revalidate: SITE_CONTENT_REVALIDATE, tags: ["site-content", "categories", "products"] });
 
 export const getSettings = unstable_cache(async () => {
   const { data } = await db
     .from("business_settings")
-    .select("company_name,brand_name,company_logo,website,phone,email,support_phone,support_email,whatsapp,address,office_address,business_hours,description")
+    .select("company_name,brand_name,company_logo,company_favicon,website,phone,email,support_phone,support_email,whatsapp,address,office_address,business_hours,currency,currency_symbol,description")
     .order("updated_at", { ascending: false })
     .limit(1)
     .maybeSingle();
   return data;
-}, ["site-settings-v1"], { revalidate: SITE_CONTENT_REVALIDATE, tags: ["site-content"] });
+}, ["site-settings-v2"], { revalidate: SITE_CONTENT_REVALIDATE, tags: ["site-content"] });
 
 export const getBrands = unstable_cache(async (): Promise<BrandData[]> => {
   const { data } = await db
@@ -608,15 +612,19 @@ export const getProductDetail = cache(async (slug: string) => {
     // Note: PRODUCT_COLS already includes brand_id/is_new_arrival/brands(name); avoid duplicate relation aliases.
     const { data: p, error } = await db
       .from("products")
-      .select(`${PRODUCT_COLS},description,short_description,seo_title,seo_description,categories(id,name,slug)`)
+      .select(`${PRODUCT_COLS},description,short_description,seo_title,seo_description,seo_keywords,canonical_url,og_title,og_description,og_image,image_alt_text,noindex,updated_at,categories(id,name,slug,parent_id)`)
       .eq("slug", slug).eq("status", "published").is("deleted_at", null).maybeSingle();
     if (error) throw error;
     if (!p) return null;
     const raw = p as unknown as RawProduct & {
       description: string | null; short_description: string | null;
       seo_title: string | null; seo_description: string | null;
+      seo_keywords?: string | null; canonical_url?: string | null;
+      og_title?: string | null; og_description?: string | null;
+      og_image?: string | null; image_alt_text?: string | null;
+      noindex?: boolean | null; updated_at?: string | null;
       brands: { name: string } | { name: string }[] | null;
-      categories: { id: string; name: string; slug: string } | null;
+      categories: { id: string; name: string; slug: string; parent_id?: string | null } | null;
     };
     const [{ data: vars, error: vErr }, { data: inv, error: iErr }] = await Promise.all([
       db.from("product_variants").select("id,sku,size,color,regular_price,sale_price,image_url,attribute_summary,attributes").eq("product_id", raw.id).eq("status", "active").order("created_at"),
@@ -666,6 +674,14 @@ export const getProductDetail = cache(async (slug: string) => {
       id: raw.id, name: raw.name, slug: raw.slug, sku: raw.sku || "",
       description: raw.description, short_description: raw.short_description,
       seo_title: raw.seo_title, seo_description: raw.seo_description,
+      seo_keywords: raw.seo_keywords ?? null,
+      canonical_url: raw.canonical_url ?? null,
+      og_title: raw.og_title ?? null,
+      og_description: raw.og_description ?? null,
+      og_image: validProductImage(raw.og_image),
+      image_alt_text: raw.image_alt_text ?? null,
+      noindex: raw.noindex === true,
+      updated_at: raw.updated_at ?? null,
       regular_price: displayPricing.regular_price,
       sale_price: displayPricing.sale_price,
       price: effectivePrice(displayPricing.regular_price, displayPricing.sale_price),
@@ -1443,7 +1459,13 @@ export async function searchFacets(term: string, opts: { categoryIds?: string[];
   }
 }
 
-export type CollectionLite = { id: string; name: string; slug: string; description: string | null; image_url: string | null };
+export type CollectionLite = {
+  id: string; name: string; slug: string; description: string | null; image_url: string | null;
+  seo_title?: string | null; seo_description?: string | null; seo_keywords?: string | null;
+  canonical_url?: string | null; og_title?: string | null; og_description?: string | null;
+  og_image?: string | null; image_alt_text?: string | null; noindex?: boolean | null;
+  updated_at?: string | null;
+};
 
 const searchCollectionsCached = unstable_cache(
   async (q: string): Promise<CollectionLite[]> => {
@@ -1471,7 +1493,12 @@ export async function searchCollections(term: string): Promise<CollectionLite[]>
 
 export async function getCollection(slug: string): Promise<CollectionLite | null> {
   try {
-    const { data, error } = await db.from("collections").select("id,name,slug,description,image_url").eq("slug", slug).eq("status", "active").maybeSingle();
+    const { data, error } = await db
+      .from("collections")
+      .select("id,name,slug,description,image_url,seo_title,seo_description,seo_keywords,canonical_url,og_title,og_description,og_image,image_alt_text,noindex,updated_at")
+      .eq("slug", slug)
+      .eq("status", "active")
+      .maybeSingle();
     if (error) throw error;
     return (data as CollectionLite) ?? null;
   } catch (e) {

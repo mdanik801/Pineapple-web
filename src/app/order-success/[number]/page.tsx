@@ -2,7 +2,7 @@ import Link from "next/link";
 import { CheckCircle2 } from "lucide-react";
 import { getCustomer } from "@/lib/session";
 
-export const metadata = { title: "Order placed" };
+export const metadata = { title: "Order placed", robots: { index: false, follow: false } };
 
 export default async function Success({ params }: { params: Promise<{ number: string }> }) {
   const [{ number }, me] = await Promise.all([params, getCustomer()]);

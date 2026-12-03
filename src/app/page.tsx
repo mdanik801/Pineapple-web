@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense, cloneElement, isValidElement } from "react";
 import CategoryImage from "@/components/CategoryImage";
@@ -6,11 +7,54 @@ import HomepageBottomCarousel from "@/components/HomepageBottomCarousel";
 import BottomCategorySection from "@/components/BottomCategorySection";
 import EditorialShowcase from "@/components/EditorialShowcase";
 import CategoriesCarousel from "@/components/CategoriesCarousel";
-import { getBanners, getCategories, getFeaturedPiecesProducts, getProductsByIds, getHomepageBottomCategories } from "@/lib/data";
+import JsonLd from "@/components/seo/JsonLd";
+import { getBanners, getCategories, getFeaturedPiecesProducts, getProductsByIds, getHomepageBottomCategories, getSettings } from "@/lib/data";
 import { getPublishedHomepageCms, isSectionVisible, orderedSections } from "@/lib/homepage-cms";
+import {
+  buildCanonicalUrl,
+  buildOrganizationJsonLd,
+  buildWebSiteJsonLd,
+  cleanMetaText,
+  getBrandName,
+  getDefaultDescription,
+  getSiteUrl,
+  resolveOgImages,
+} from "@/lib/seo";
 import { categoryHref } from "@/lib/slug";
 
 export const revalidate = 30;
+
+export async function generateMetadata(): Promise<Metadata> {
+  const [settings, banners] = await Promise.all([
+    getSettings(),
+    getBanners().catch(() => []),
+  ]);
+  const brandName = getBrandName(settings);
+  const description = cleanMetaText(getDefaultDescription(settings), 160);
+  const canonical = buildCanonicalUrl("/");
+  const title = `${brandName} — Modest Fashion & Everyday Apparel`;
+  const ogImages = resolveOgImages([banners?.[0]?.image_url, settings?.company_logo], brandName);
+
+  return {
+    title: { absolute: title },
+    description,
+    ...(canonical ? { alternates: { canonical } } : {}),
+    openGraph: {
+      type: "website",
+      title,
+      description,
+      siteName: brandName,
+      ...(canonical ? { url: canonical } : {}),
+      ...(ogImages.length > 0 ? { images: ogImages } : {}),
+    },
+    twitter: {
+      card: ogImages.length > 0 ? "summary_large_image" : "summary",
+      title,
+      description,
+      ...(ogImages.length > 0 ? { images: ogImages.map((img) => img.url) } : {}),
+    },
+  };
+}
 
 function text(v: unknown, fallback = "") {
   return typeof v === "string" && v.trim() ? v.trim() : fallback;
@@ -23,11 +67,12 @@ function arr<T = unknown>(v: unknown): T[] {
 }
 
 export default async function Home() {
-  const [cms, banners, categories, featuredByProduct] = await Promise.all([
+  const [cms, banners, categories, featuredByProduct, settings] = await Promise.all([
     getPublishedHomepageCms(),
     getBanners(),
     getCategories(),
     getFeaturedPiecesProducts(16),
+    getSettings(),
   ]);
 
   const topCategories = categories.filter((category) => !category.parent_id);
@@ -183,8 +228,25 @@ export default async function Home() {
 
   const renderedSectionIds = new Set<string>();
   const bottomCategories = await getHomepageBottomCategories();
+  const brandName = getBrandName(settings);
+  const siteDescription = getDefaultDescription(settings);
+  const siteUrl = getSiteUrl();
+  const orgJsonLd = buildOrganizationJsonLd({
+    brandName,
+    description: siteDescription,
+    logoUrl: settings?.company_logo || null,
+    siteUrl,
+  });
+  const webSiteJsonLd = buildWebSiteJsonLd({
+    brandName,
+    description: siteDescription,
+    siteUrl,
+  });
+
   return (
     <>
+      <JsonLd data={[orgJsonLd, webSiteJsonLd]} />
+      <h1 className="sr-only">{`${brandName} — ${siteDescription}`}</h1>
       {sections.map((s, i) => {
         const id = typeof s.id === "string" ? s.id.trim() : String(s.id || "");
         if (!id || renderedSectionIds.has(id)) return null;

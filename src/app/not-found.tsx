@@ -5,7 +5,10 @@ export default function NotFound() {
       <p className="font-serif text-7xl text-gold">404</p>
       <h1 className="section-title mt-2">Page not found</h1>
       <p className="mt-2 text-muted">The page you&apos;re looking for doesn&apos;t exist.</p>
-      <Link href="/" className="btn btn-primary mt-6">Back to home</Link>
+      <div className="mt-6 flex flex-wrap justify-center gap-3">
+        <Link href="/" className="btn btn-primary">Back to home</Link>
+        <Link href="/shop" className="btn btn-outline">Browse products</Link>
+      </div>
     </div>
   );
 }

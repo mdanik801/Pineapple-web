@@ -9,10 +9,10 @@ import type { Variant } from "@/lib/data";
 type P = {
   id: string; name: string; slug: string; images: string[];
   regular_price: number; sale_price: number | null; price: number;
-  variants: Variant[]; baseStock: number;
+  variants: Variant[]; baseStock: number; image_alt_text?: string | null;
 };
 
-export default function ProductView({ p, header, details }: { p: P; header: React.ReactNode; details: React.ReactNode }) {
+export default function ProductView({ p, header, details, imageAlt }: { p: P; header: React.ReactNode; details: React.ReactNode; imageAlt?: string }) {
   const [override, setOverride] = useState<string | null>(null);
   const [idx, setIdx] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -118,6 +118,7 @@ export default function ProductView({ p, header, details }: { p: P; header: Reac
 
   const showVariantPreview = Boolean(override && !gallery.includes(override));
   const showThumbStrip = gallery.length > 1 && !showVariantPreview;
+  const altText = imageAlt?.trim() || p.image_alt_text?.trim() || p.name;
   const previewSrc = showVariantPreview ? (override as string) : (lightboxSrc || "/placeholder.svg");
 
   return (
@@ -133,7 +134,7 @@ export default function ProductView({ p, header, details }: { p: P; header: Reac
                 onClick={() => { setIdx(i); setOverride(null); openLightbox(i); }}
                 className={`relative aspect-[4/5] w-14 shrink-0 overflow-hidden rounded-xs border-2 transition-colors touch-manipulation sm:w-16 md:w-20 bg-white ${!override && i === safeIdx ? "border-brand ring-1 ring-brand" : "border-line hover:border-brand"}`}
               >
-                <SmartImage src={u} alt={`${p.name} thumbnail ${i + 1}`} sizes="(max-width: 768px) 64px, 80px" className="object-contain p-0.5" />
+                <SmartImage src={u} alt={`${altText} thumbnail ${i + 1}`} sizes="(max-width: 768px) 64px, 80px" className="object-contain p-0.5" />
               </button>
             ))}
           </div>
@@ -148,7 +149,7 @@ export default function ProductView({ p, header, details }: { p: P; header: Reac
             title="Click to view larger image"
           >
             <div key={main ?? "none"} className="absolute inset-0 [animation:fadeIn_.25s_ease]">
-              <SmartImage src={main} alt={p.name} priority sizes="(max-width: 640px) 100vw, (max-width: 1024px) 55vw, 50vw" className="object-contain p-2 sm:p-3" />
+              <SmartImage src={main} alt={altText} priority sizes="(max-width: 640px) 100vw, (max-width: 1024px) 55vw, 50vw" className="object-contain p-2 sm:p-3" />
             </div>
             <span className="pointer-events-none absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-1 text-[10px] font-medium text-brand shadow opacity-0 group-hover:opacity-100 transition-opacity">
               <ZoomIn size={12} /> Preview
@@ -217,7 +218,7 @@ export default function ProductView({ p, header, details }: { p: P; header: Reac
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={previewSrc}
-                alt={`${p.name} preview`}
+                alt={`${altText} preview`}
                 loading="lazy"
                 decoding="async"
                 className="block max-h-full max-w-full w-auto h-auto object-contain select-none"

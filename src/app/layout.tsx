@@ -8,22 +8,86 @@ import CartDrawer from "@/components/CartDrawer";
 import ChromeGate from "@/components/ChromeGate";
 import AnalyticsTracker from "@/components/AnalyticsTracker";
 import ScrollRestoration from "@/components/ScrollRestoration";
-import { getSettings, getShippingZones } from "@/lib/data";
+import { getSettings, getShippingZones, getBanners } from "@/lib/data";
 import { money } from "@/lib/format";
+import {
+  buildCanonicalUrl,
+  cleanMetaText,
+  getBrandName,
+  getDefaultDescription,
+  getGoogleVerificationCode,
+  getSiteUrl,
+  isValidHttpUrl,
+  parseKeywords,
+  resolveOgImages,
+} from "@/lib/seo";
 
 const sans = Inter({ variable: "--font-sans-var", subsets: ["latin"], weight: ["400", "500", "600", "700"] });
 const serif = Playfair_Display({ variable: "--font-serif-var", subsets: ["latin"] });
 const cinzel = Cinzel({ variable: "--font-cinzel-var", subsets: ["latin"], weight: ["600", "700"] });
 
 export async function generateMetadata(): Promise<Metadata> {
-  const settings = await getSettings();
-  const brandName = settings?.brand_name?.trim() || settings?.company_name?.trim();
-  const description = settings?.description?.trim();
+  const [settings, banners] = await Promise.all([
+    getSettings(),
+    getBanners().catch(() => []),
+  ]);
+  const brandName = getBrandName(settings);
+  const description = cleanMetaText(getDefaultDescription(settings), 160);
+  const siteUrl = getSiteUrl();
+  const canonical = buildCanonicalUrl("/");
+  const googleCode = getGoogleVerificationCode();
+  const faviconRaw = settings?.company_favicon?.trim();
+  const faviconUrl = isValidHttpUrl(faviconRaw) ? faviconRaw : "/icon.png";
+  const heroImage = banners?.[0]?.image_url || null;
+  const ogImages = resolveOgImages([heroImage, settings?.company_logo], brandName);
+
   return {
-    title: brandName
-      ? { default: brandName, template: `%s | ${brandName}` }
-      : { default: "Pineapple", template: "%s | Pineapple" },
-    ...(description ? { description } : {}),
+    ...(siteUrl ? { metadataBase: new URL(siteUrl) } : {}),
+    title: { default: brandName, template: `%s | ${brandName}` },
+    description,
+    applicationName: brandName,
+    keywords: parseKeywords([
+      brandName,
+      `${brandName} Fashion`,
+      "Modest Fashion",
+      "Everyday Apparel",
+      "Menswear",
+      "Garments",
+      "Bangladesh Clothing",
+    ]),
+    ...(canonical ? { alternates: { canonical } } : {}),
+    ...(googleCode ? { verification: { google: googleCode } } : {}),
+    robots: {
+      index: true,
+      follow: true,
+      googleBot: {
+        index: true,
+        follow: true,
+        "max-video-preview": -1,
+        "max-image-preview": "large",
+        "max-snippet": -1,
+      },
+    },
+    icons: {
+      icon: [{ url: faviconUrl }],
+      shortcut: [{ url: faviconUrl }],
+      apple: [{ url: faviconUrl }],
+    },
+    openGraph: {
+      type: "website",
+      locale: "en_US",
+      siteName: brandName,
+      title: brandName,
+      description,
+      ...(canonical ? { url: canonical } : {}),
+      ...(ogImages.length > 0 ? { images: ogImages } : {}),
+    },
+    twitter: {
+      card: ogImages.length > 0 ? "summary_large_image" : "summary",
+      title: brandName,
+      description,
+      ...(ogImages.length > 0 ? { images: ogImages.map((img) => img.url) } : {}),
+    },
   };
 }
 

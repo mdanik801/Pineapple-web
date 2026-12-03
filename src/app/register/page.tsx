@@ -3,7 +3,7 @@ import AuthShell from "@/components/AuthShell";
 import { RegisterForm } from "@/components/AuthForms";
 import { getCustomer } from "@/lib/session";
 
-export const metadata = { title: "Create account" };
+export const metadata = { title: "Create account", robots: { index: false, follow: false } };
 
 export default async function Register({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   const { next = "/account" } = await searchParams;

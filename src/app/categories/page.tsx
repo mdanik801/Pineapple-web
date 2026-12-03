@@ -1,23 +1,73 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import CategoryImage from "@/components/CategoryImage";
-import { getCategories } from "@/lib/data";
+import JsonLd from "@/components/seo/JsonLd";
+import { getCategories, getSettings } from "@/lib/data";
+import {
+  buildBreadcrumbJsonLd,
+  buildCanonicalUrl,
+  buildCollectionPageJsonLd,
+  getBrandName,
+  getSiteUrl,
+} from "@/lib/seo";
 import { categoryHref } from "@/lib/slug";
 
-export const metadata: Metadata = {
-  title: "All Categories | Pineapple",
-  description: "Browse all product categories and subcategories in our collection.",
-};
-
 export const revalidate = 60;
+
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSettings();
+  const brandName = getBrandName(settings);
+  const canonical = buildCanonicalUrl("/categories");
+  const title = "All Categories";
+  const description = `Browse all product categories and subcategories in the ${brandName} collection.`;
+
+  return {
+    title,
+    description,
+    ...(canonical ? { alternates: { canonical } } : {}),
+    openGraph: {
+      type: "website",
+      title: `${title} | ${brandName}`,
+      description,
+      siteName: brandName,
+      ...(canonical ? { url: canonical } : {}),
+    },
+    twitter: {
+      card: "summary",
+      title: `${title} | ${brandName}`,
+      description,
+    },
+  };
+}
 
 export default async function AllCategoriesPage() {
   const cats = await getCategories();
   const topCategories = cats.filter((c) => !c.parent_id);
   const getSubcategories = (parentId: string) => cats.filter((c) => c.parent_id === parentId);
+  const siteUrl = getSiteUrl();
+  const canonical = buildCanonicalUrl("/categories");
+  const breadcrumbJsonLd = buildBreadcrumbJsonLd(
+    [
+      { name: "Home", path: "/" },
+      { name: "Categories", path: "/categories" },
+    ],
+    siteUrl
+  );
+  const collectionJsonLd = buildCollectionPageJsonLd({
+    name: "All Categories",
+    description: "Browse all product categories and subcategories.",
+    url: canonical,
+    itemUrls: siteUrl
+      ? topCategories.map((c) => ({
+          name: c.name,
+          url: `${siteUrl}${categoryHref(c.slug)}`,
+        }))
+      : [],
+  });
 
   return (
     <div className="content-full w-full min-w-0 py-6 sm:py-10">
+      <JsonLd data={[breadcrumbJsonLd, collectionJsonLd]} />
       {/* Breadcrumb */}
       <nav aria-label="Breadcrumb" className="mb-4 text-xs sm:text-sm text-neutral-500">
         <Link href="/" className="hover:text-neutral-900 transition-colors">Home</Link> /{" "}
