@@ -17,15 +17,15 @@ export default function OrderTrackingView({
   const shouldMaskPhone = maskCustomerPhone ?? layoutVariant === "public";
   const gridClass =
     layoutVariant === "account"
-      ? "grid w-full max-w-[1180px] grid-cols-1 gap-5 sm:gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] xl:items-start xl:gap-6"
-      : "mx-auto grid w-full max-w-[760px] grid-cols-1 gap-5 sm:gap-6 lg:max-w-none lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:items-start lg:gap-7";
+      ? "mx-auto grid w-full max-w-[1180px] grid-cols-1 gap-4 md:gap-5 lg:grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)] lg:items-start lg:gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] xl:gap-7"
+      : "mx-auto grid w-full max-w-[760px] grid-cols-1 gap-4 md:gap-5 lg:max-w-[1180px] lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start lg:gap-6 xl:gap-7";
 
   return (
     <div className={gridClass}>
-      {/* Left Column (~60% desktop): Primary Tracking Card */}
+      {/* Left Column: Order Tracking Card */}
       <article
         aria-label={`Tracking status for order ${order.order_number}`}
-        className="min-w-0 w-full overflow-hidden rounded-[24px] border border-[#E6EAF0] bg-white shadow-[0_14px_38px_-12px_rgba(15,23,42,0.09),0_2px_10px_-4px_rgba(15,23,42,0.04)] sm:rounded-[28px]"
+        className="min-w-0 w-full overflow-hidden rounded-[20px] border border-[#E6EAF0] bg-white shadow-[0_12px_32px_-14px_rgba(15,23,42,0.08),0_2px_8px_-4px_rgba(15,23,42,0.04)] md:rounded-[24px]"
       >
         <OrderTrackingSummary order={order} />
         <OrderProgressTracker

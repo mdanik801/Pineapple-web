@@ -25,7 +25,7 @@ export default function ShipmentTimeline({ timeline }: { timeline: TimelineEvent
     <section
       aria-label="Shipment activity timeline"
       data-testid="shipment-timeline"
-      className="px-4 pt-1 pb-6 sm:px-8 sm:pb-8"
+      className="px-4 pt-0 pb-5 md:px-6 md:pb-6"
     >
       {timeline.length > 0 ? (
         <ol className="space-y-0">
@@ -43,11 +43,11 @@ export default function ShipmentTimeline({ timeline }: { timeline: TimelineEvent
                 data-timeline-state={ev.status}
                 data-timeline-final={ev.isFinalCompleted ? "true" : undefined}
                 aria-current={isActive ? "step" : undefined}
-                className="relative flex items-stretch gap-3.5 sm:gap-4"
+                className="relative flex items-stretch gap-3.5 md:gap-4"
               >
-                <div className="flex w-9 shrink-0 flex-col items-center sm:w-10">
+                <div className="flex w-9 shrink-0 flex-col items-center md:w-10">
                   <span
-                    className={`relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] border motion-safe:transition-colors motion-safe:duration-300 sm:h-10 sm:w-10 ${
+                    className={`relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] border motion-safe:transition-colors motion-safe:duration-300 md:h-10 md:w-10 ${
                       isCancelledEv
                         ? "border-[#FACDCD] bg-[#FEECEC] text-[#B42318]"
                         : isActive
@@ -70,20 +70,20 @@ export default function ShipmentTimeline({ timeline }: { timeline: TimelineEvent
                   {!isLast && (
                     <span
                       aria-hidden="true"
-                      className={`my-1.5 min-h-[22px] w-[1.5px] flex-1 rounded-full motion-safe:transition-colors motion-safe:duration-300 ${
+                      className={`my-1.5 min-h-[18px] w-[1.5px] flex-1 rounded-full motion-safe:transition-colors motion-safe:duration-300 ${
                         isPending || isCancelledEv ? "bg-[#E2E6EC]" : "bg-[#16834A]/40"
                       }`}
                     />
                   )}
                 </div>
 
-                <div className={`min-w-0 flex-1 ${isLast ? "pb-1" : "pb-5 sm:pb-6"}`}>
+                <div className={`min-w-0 flex-1 ${isLast ? "pb-0" : "pb-4 md:pb-5"}`}>
                   <div
                     className={
                       isHighlightedGreen
-                        ? "rounded-2xl border border-[#BCE3CA] border-l-[3.5px] border-l-[#16834A] bg-[#E7F5EC] px-3.5 py-2.5 motion-safe:transition-colors motion-safe:duration-300 sm:px-4 sm:py-3"
+                        ? "rounded-2xl border border-[#BCE3CA] border-l-[3.5px] border-l-[#16834A] bg-[#E7F5EC] px-3.5 py-2.5 motion-safe:transition-colors motion-safe:duration-300 md:px-4 md:py-3"
                         : isCancelledEv
-                          ? "rounded-2xl border border-[#FACDCD] border-l-[3.5px] border-l-[#B42318] bg-[#FEF2F2] px-3.5 py-2.5 motion-safe:transition-colors motion-safe:duration-300 sm:px-4 sm:py-3"
+                          ? "rounded-2xl border border-[#FACDCD] border-l-[3.5px] border-l-[#B42318] bg-[#FEF2F2] px-3.5 py-2.5 motion-safe:transition-colors motion-safe:duration-300 md:px-4 md:py-3"
                           : "pt-0.5"
                     }
                   >

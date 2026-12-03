@@ -60,7 +60,7 @@ export default async function OrderDetail({
   }
 
   return (
-    <div className="min-w-0 space-y-4 sm:space-y-5">
+    <div className="mx-auto w-full max-w-[1180px] min-w-0 space-y-4 md:space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
           href="/account/orders"

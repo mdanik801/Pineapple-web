@@ -39,23 +39,28 @@ export default function OrderDetailsCard({
   const phoneDisplay = maskCustomerPhone ? maskPhone(order.customer_phone) : order.customer_phone;
   const infoStackClass =
     layoutVariant === "account"
-      ? "mt-3 grid grid-cols-1 gap-4 border-t border-[#EDF0F5] pt-5 sm:grid-cols-2 sm:gap-5 xl:grid-cols-1 xl:gap-4"
-      : "mt-3 grid grid-cols-1 gap-4 border-t border-[#EDF0F5] pt-5 sm:grid-cols-2 sm:gap-5 lg:grid-cols-1 lg:gap-4";
+      ? "grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5 lg:grid-cols-1"
+      : "grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5 lg:grid-cols-1";
 
   return (
     <section
       aria-label="Order items and delivery summary"
-      className="min-w-0 w-full rounded-[24px] border border-[#E6EAF0] bg-white p-5 shadow-[0_10px_28px_-14px_rgba(15,23,42,0.07)] sm:rounded-[28px] sm:p-7 xl:p-6"
+      className="min-w-0 w-full space-y-4 rounded-[20px] border border-[#E6EAF0] bg-white p-4 shadow-[0_12px_32px_-14px_rgba(15,23,42,0.08),0_2px_8px_-4px_rgba(15,23,42,0.04)] md:space-y-5 md:rounded-[24px] md:p-5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF0F5] pb-4">
-        <h3 className="text-[15px] font-semibold text-[#111827] sm:text-[17px]">Order Details</h3>
-        <span className="text-[12.5px] text-[#64748B] sm:text-[13.5px]">Placed on {placedDate}</span>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-[#EDF0F5] pb-3.5 md:pb-4">
+        <h3 className="text-[15.5px] font-semibold text-[#111827] md:text-[16.5px]">Order Details</h3>
+        <span className="text-[12px] text-[#64748B] whitespace-nowrap md:text-[13px]">Placed on {placedDate}</span>
       </div>
 
-      <ul className="divide-y divide-[#F1F3F6] py-1">
-        {order.items.map((item) => (
-          <li key={item.id} className="flex items-center gap-3 py-3.5 sm:gap-4">
-            <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#EAEEF4] bg-[#F4F6F9] sm:h-14 sm:w-14">
+      <ul className="divide-y divide-[#F1F3F6] border-b border-[#EDF0F5] pb-3.5 md:pb-4">
+        {order.items.map((item, idx) => (
+          <li
+            key={item.id}
+            className={`flex items-center gap-3 md:gap-3.5 ${idx === 0 ? "pt-0" : "pt-3.5 md:pt-4"} ${
+              idx === order.items.length - 1 ? "pb-0" : "pb-3.5 md:pb-4"
+            }`}
+          >
+            <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#EAEEF4] bg-[#F4F6F9] xl:h-14 xl:w-14">
               {item.thumbnail ? (
                 <SmartImage
                   src={item.thumbnail}
@@ -69,15 +74,15 @@ export default function OrderDetailsCard({
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="break-words text-[13.5px] font-medium text-[#111827] sm:text-[14.5px]">
+              <p className="break-words text-[13.5px] font-medium leading-snug text-[#111827] md:text-[14px]">
                 {item.product_name}
               </p>
-              <p className="mt-0.5 text-[12px] text-[#64748B] sm:text-[13px]">
+              <p className="mt-1 text-[12px] text-[#64748B] md:text-[13px]">
                 {item.variant_title ? `${item.variant_title} • ` : ""}
                 Qty {item.quantity} × {money(item.unit_price)}
               </p>
             </div>
-            <p className="shrink-0 text-right text-[13.5px] font-semibold text-[#111827] tabular-nums sm:text-[14.5px]">
+            <p className="shrink-0 text-right text-[13.5px] font-semibold text-[#111827] tabular-nums md:text-[14.5px]">
               {money(item.line_subtotal)}
             </p>
           </li>
@@ -85,13 +90,13 @@ export default function OrderDetailsCard({
       </ul>
 
       <div className={infoStackClass}>
-        <div className="min-w-0 space-y-2 rounded-2xl bg-[#F8FAFC] p-4 text-[13px] sm:text-[13.5px]">
+        <div className="min-w-0 space-y-2 rounded-2xl border border-[#EEF2F6] bg-[#F8FAFC] p-3.5 text-[13px] md:p-4 md:text-[13.5px]">
           <div className="flex items-center gap-2 font-semibold text-[#111827]">
             <MapPin className="h-4 w-4 shrink-0 text-[#1D63B8]" aria-hidden="true" />
             <span>Delivery Information</span>
           </div>
           <p className="font-medium text-[#1E293B]">{order.customer_name}</p>
-          <p className="break-words text-[#475569]">{order.shipping_address}</p>
+          <p className="break-words leading-relaxed text-[#475569]">{order.shipping_address}</p>
           {(order.shipping_city || order.shipping_zone) && (
             <p className="text-[#475569]">
               {[order.shipping_city, order.shipping_zone].filter(Boolean).join(", ")}
@@ -100,41 +105,43 @@ export default function OrderDetailsCard({
           <p className="text-[#64748B] tabular-nums">Phone: {phoneDisplay}</p>
         </div>
 
-        <div className="min-w-0 space-y-2 rounded-2xl bg-[#F8FAFC] p-4 text-[13px] sm:text-[13.5px]">
+        <div className="min-w-0 space-y-2.5 rounded-2xl border border-[#EEF2F6] bg-[#F8FAFC] p-3.5 text-[13px] md:p-4 md:text-[13.5px]">
           <div className="flex items-center gap-2 font-semibold text-[#111827]">
             <CreditCard className="h-4 w-4 shrink-0 text-[#1D63B8]" aria-hidden="true" />
             <span>Payment &amp; Summary</span>
           </div>
-          <div className="flex justify-between gap-2 text-[#475569]">
-            <span>Method</span>
+          <div className="flex items-baseline justify-between gap-3 text-[#475569]">
+            <span className="shrink-0">Method</span>
             <span className="font-medium text-[#1E293B] text-right">
               {formatPaymentLabel(order.payment_method)}
               {order.payment_status ? ` (${order.payment_status})` : ""}
             </span>
           </div>
           {order.invoice_number && (
-            <div className="flex justify-between gap-2 text-[#475569]">
-              <span>Invoice</span>
+            <div className="flex items-baseline justify-between gap-3 text-[#475569]">
+              <span className="shrink-0">Invoice</span>
               <span className="font-mono font-medium text-[#1E293B] break-all text-right">
                 {order.invoice_number}
               </span>
             </div>
           )}
-          <div className="flex justify-between gap-2 text-[#475569] tabular-nums">
-            <span>Subtotal</span>
-            <span>{money(order.gross_sales)}</span>
+          <div className="flex items-baseline justify-between gap-3 text-[#475569] tabular-nums">
+            <span className="shrink-0">Subtotal</span>
+            <span className="text-right">{money(order.gross_sales)}</span>
           </div>
           {order.total_discount > 0 && (
-            <div className="flex justify-between gap-2 text-[#1F7A4D] tabular-nums">
-              <span>Discount</span>
-              <span>-{money(order.total_discount)}</span>
+            <div className="flex items-baseline justify-between gap-3 text-[#1F7A4D] tabular-nums">
+              <span className="shrink-0">Discount</span>
+              <span className="text-right">-{money(order.total_discount)}</span>
             </div>
           )}
-          <div className="flex justify-between gap-2 text-[#475569] tabular-nums">
-            <span>Shipping</span>
-            <span>{order.shipping_charge === 0 ? "Free" : money(order.shipping_charge)}</span>
+          <div className="flex items-baseline justify-between gap-3 text-[#475569] tabular-nums">
+            <span className="shrink-0">Shipping</span>
+            <span className="text-right">
+              {order.shipping_charge === 0 ? "Free" : money(order.shipping_charge)}
+            </span>
           </div>
-          <div className="flex justify-between gap-2 border-t border-[#E2E6EC] pt-2 text-[14.5px] font-semibold text-[#111827] tabular-nums sm:text-[15.5px]">
+          <div className="mt-1 flex items-baseline justify-between gap-3 border-t border-[#E2E6EC] pt-2.5 text-[14.5px] font-semibold text-[#111827] tabular-nums md:text-[15.5px]">
             <span>Total</span>
             <span>{money(order.net_order_total)}</span>
           </div>
