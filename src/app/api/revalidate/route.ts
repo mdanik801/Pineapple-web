@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
     for (const path of paths) {
       try { revalidatePath(path); } catch {}
     }
-    for (const dyn of ["/category/[slug]", "/product/[slug]", "/collection/[slug]"]) {
+    for (const dyn of ["/category/[slug]", "/product/[slug]", "/collection/[slug]", "/track-order", "/account/orders", "/account/orders/[number]"]) {
       try { revalidatePath(dyn, "page"); } catch {}
     }
     return NextResponse.json({ success: true, revalidated: true, tags: [...tags], paths: [...paths] });

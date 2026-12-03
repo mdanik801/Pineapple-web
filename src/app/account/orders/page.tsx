@@ -7,6 +7,7 @@ import { money, formatDate } from "@/lib/format";
 import StatusBadge from "@/components/StatusBadge";
 
 export const metadata = { title: "My Orders" };
+export const dynamic = "force-dynamic";
 
 export default async function Orders() {
   const me = await getCustomer();
