@@ -1,9 +1,9 @@
 export default function AccountOrderDetailLoading() {
   return (
-    <div className="mx-auto w-full max-w-[1180px] min-w-0 space-y-4 md:space-y-5">
+    <div className="w-full min-w-0 space-y-3 md:space-y-4">
       <div className="h-6 w-36 animate-pulse rounded bg-[#E4E9E6]" />
 
-      <div className="grid w-full grid-cols-1 gap-4 md:gap-5 lg:grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)] lg:items-start lg:gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] xl:gap-7">
+      <div className="account-tracking-grid grid w-full min-w-0 grid-cols-1 items-start gap-4 md:gap-5">
         {/* Left Tracking Skeleton */}
         <div className="min-w-0 w-full overflow-hidden rounded-[20px] border border-[#E6EAF0] bg-white shadow-[0_12px_32px_-14px_rgba(15,23,42,0.08),0_2px_8px_-4px_rgba(15,23,42,0.04)] md:rounded-[24px]">
           <div className="flex items-center justify-between gap-3 px-4 py-4 md:px-6 md:py-5">

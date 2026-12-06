@@ -48,7 +48,7 @@ export default async function TrackOrder({
 
   return (
     <div className="-mb-12 min-h-[calc(100vh-140px)] bg-[#F1F3F6] pb-12 sm:-mb-16 sm:pb-16">
-      <div className="mx-auto w-full max-w-[1160px] px-3 py-6 min-[375px]:px-4 sm:px-6 sm:py-10 lg:px-8">
+      <div className="mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-6 sm:py-10">
         {/* Centered Header & Lookup Controls */}
         <div className="mx-auto w-full max-w-[760px]">
           <header className="text-center">

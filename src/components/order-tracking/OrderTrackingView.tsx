@@ -17,8 +17,8 @@ export default function OrderTrackingView({
   const shouldMaskPhone = maskCustomerPhone ?? layoutVariant === "public";
   const gridClass =
     layoutVariant === "account"
-      ? "mx-auto grid w-full max-w-[1180px] grid-cols-1 gap-4 md:gap-5 lg:grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)] lg:items-start lg:gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] xl:gap-7"
-      : "mx-auto grid w-full max-w-[760px] grid-cols-1 gap-4 md:gap-5 lg:max-w-[1180px] lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:items-start lg:gap-6 xl:gap-7";
+      ? "account-tracking-grid grid w-full min-w-0 grid-cols-1 items-start gap-4 md:gap-5"
+      : "account-tracking-grid mx-auto grid w-full max-w-[760px] min-w-0 grid-cols-1 items-start gap-4 md:gap-5 lg:max-w-[1200px]";
 
   return (
     <div className={gridClass}>

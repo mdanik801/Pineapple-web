@@ -196,3 +196,26 @@ h1, h2, h3, h4, h5, h6, button, input, select, textarea, label, a {
 @keyframes shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
 .skeleton { background: linear-gradient(90deg, #eef2f0 25%, #f8faf9 50%, #eef2f0 75%); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
 @keyframes panelDown { from { opacity: 0; transform: translateY(-28px); } to { opacity: 1; transform: none; } }
+
+/* Full-width responsive account & tracking grids */
+@media (min-width: 1024px) {
+  .account-shell-grid {
+    grid-template-columns: 204px minmax(0, 1fr);
+    gap: 16px;
+  }
+  .account-tracking-grid {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 20px;
+  }
+}
+
+@media (min-width: 1200px) {
+  .account-shell-grid {
+    grid-template-columns: 224px minmax(0, 1fr);
+    gap: 20px;
+  }
+  .account-tracking-grid {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 24px;
+  }
+}
