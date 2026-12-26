@@ -44,6 +44,9 @@ export default async function Footer() {
             </div>
           </Link>
           <p className="mt-3 max-w-md text-[13px] leading-relaxed text-white/80">{description}</p>
+          <Link href="/track-order" className="btn btn-gold mt-4 w-fit text-[11px] sm:text-xs">
+            Track Order
+          </Link>
         </div>
 
         {/* Right: Contact Information (existing Admin-managed data) */}
