@@ -32,7 +32,10 @@ export default async function OrderDetail({
     redirect(`/login?next=${encodeURIComponent(`/account/orders/${cleanNumber}`)}`);
   }
 
-  const result = await getTrackedOrder(cleanNumber, { customerId: me.id });
+  const result = await getTrackedOrder(cleanNumber, {
+    customerId: me.id,
+    includeTransactionDetails: true,
+  });
 
   if (result.status === "not_found") {
     notFound();

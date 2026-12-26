@@ -125,6 +125,33 @@ export default function OrderDetailsCard({
               </span>
             </div>
           )}
+          {order.payment_transaction?.transaction_id && (
+            <div className="flex items-baseline justify-between gap-3 text-[#475569]">
+              <span className="shrink-0">Transaction ID</span>
+              <span className="font-mono font-medium text-[#1F7A4D] break-all text-right">
+                {order.payment_transaction.transaction_id}
+              </span>
+            </div>
+          )}
+          {order.payment_transaction?.payment_id && (
+            <div className="flex items-baseline justify-between gap-3 text-[#475569]">
+              <span className="shrink-0">Payment Ref</span>
+              <span className="font-mono text-[12px] font-medium text-[#1E293B] break-all text-right">
+                {order.payment_transaction.payment_id}
+              </span>
+            </div>
+          )}
+          {order.payment_transaction && Number(order.payment_transaction.refunded_amount || 0) > 0 && (
+            <div className="flex items-baseline justify-between gap-3 text-[#B42318] tabular-nums">
+              <span className="shrink-0">Refunded</span>
+              <span className="font-medium text-right">
+                {money(Number(order.payment_transaction.refunded_amount))}
+                {order.payment_transaction.refund_status
+                  ? ` (${order.payment_transaction.refund_status.replace(/_/g, " ")})`
+                  : ""}
+              </span>
+            </div>
+          )}
           <div className="flex items-baseline justify-between gap-3 text-[#475569] tabular-nums">
             <span className="shrink-0">Subtotal</span>
             <span className="text-right">{money(order.gross_sales)}</span>

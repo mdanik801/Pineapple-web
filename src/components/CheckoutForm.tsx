@@ -2,10 +2,11 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
-import { ChevronDown, Lock } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { ChevronDown, Lock, ShieldCheck, Check, AlertCircle, RefreshCw } from "lucide-react";
 import { useStore, useMounted, type CartItem } from "@/lib/store";
 import { placeOrderAction } from "@/actions/order";
+import type { PublicPaymentMethodsState } from "@/lib/bkash";
 import SmartImage from "./SmartImage";
 import { money } from "@/lib/format";
 
@@ -14,7 +15,36 @@ type Addr = { id: string; recipient_name: string; phone: string; address_line: s
 
 const field = "w-full rounded-md border border-[#d3d8d5] bg-white px-3.5 py-3 text-sm sm:text-[15px] outline-none transition-[border-color,box-shadow] placeholder:text-[#707975] focus:border-brand focus:shadow-[0_0_0_2px_rgba(10,60,42,.18)]";
 
-function Summary({ items, subtotal, shipping, total }: { items: CartItem[]; subtotal: number; shipping: number; total: number }) {
+function BkashBrandMark() {
+  return (
+    <span
+      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-white shadow-2xs"
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] text-[#E2136E]" fill="currentColor">
+        <polygon points="8,3.2 14.6,9.8 10.4,11.4" fillOpacity="0.82" />
+        <polygon points="4.2,9.6 10.4,11.4 7.6,17.2" fillOpacity="0.72" />
+        <polygon points="10.4,11.4 18.4,8.2 15.0,13.8 7.6,17.2" />
+        <polygon points="18.4,8.2 21.2,9.4 17.0,10.6" fillOpacity="0.9" />
+        <polygon points="11.2,14.8 15.0,13.8 13.8,20.4" fillOpacity="0.85" />
+      </svg>
+    </span>
+  );
+}
+
+function Summary({
+  items,
+  subtotal,
+  shipping,
+  codFee = 0,
+  total,
+}: {
+  items: CartItem[];
+  subtotal: number;
+  shipping: number;
+  codFee?: number;
+  total: number;
+}) {
   return (
     <div>
       <ul className="space-y-4">
@@ -39,6 +69,9 @@ function Summary({ items, subtotal, shipping, total }: { items: CartItem[]; subt
       <dl className="mt-6 space-y-2 text-xs sm:text-sm border-t border-line/60 pt-4">
         <div className="flex justify-between text-muted"><dt>Subtotal</dt><dd className="text-ink font-medium">{money(subtotal)}</dd></div>
         <div className="flex justify-between text-muted"><dt>Shipping</dt><dd className="text-ink font-medium">{shipping === 0 ? "FREE" : money(shipping)}</dd></div>
+        {codFee > 0 && (
+          <div className="flex justify-between text-muted"><dt>COD Handling Fee</dt><dd className="text-ink font-medium">{money(codFee)}</dd></div>
+        )}
         <div className="flex items-baseline justify-between border-t border-line pt-3 text-base sm:text-lg font-bold text-brand">
           <dt>Total</dt>
           <dd><span className="mr-1.5 text-xs font-normal text-muted">BDT</span>{money(total)}</dd>
@@ -48,8 +81,32 @@ function Summary({ items, subtotal, shipping, total }: { items: CartItem[]; subt
   );
 }
 
-export default function CheckoutForm({ zones, addresses, me, buyNowMode }: {
-  zones: Zone[]; addresses: Addr[]; buyNowMode: boolean;
+const PENDING_BKASH_ATTEMPT_KEY = "pa_pending_bkash_attempt";
+
+type StoredPendingAttempt = {
+  attemptToken?: string;
+  paymentID: string;
+  createdAt: number;
+};
+
+type RecoveryNotice = {
+  status: "pending" | "cancelled" | "failed" | "expired";
+  message: string;
+  paymentID: string;
+  attemptToken?: string | null;
+};
+
+export default function CheckoutForm({
+  zones,
+  addresses,
+  me,
+  buyNowMode,
+  paymentConfig,
+}: {
+  zones: Zone[];
+  addresses: Addr[];
+  buyNowMode: boolean;
+  paymentConfig: PublicPaymentMethodsState;
   me: { first: string; last: string; phone: string; email: string } | null;
 }) {
   const mounted = useMounted();
@@ -65,28 +122,317 @@ export default function CheckoutForm({ zones, addresses, me, buyNowMode }: {
     zone: def?.zone && zones.some((z) => z.name === def.zone) ? def.zone : zones[0]?.name ?? "",
     notes: "", save: false, create: false, password: "",
   });
+  const [polledPayConfig, setPolledPayConfig] = useState<PublicPaymentMethodsState | null>(null);
+  const livePayConfig = polledPayConfig ?? paymentConfig;
+  const [bkashUnavailableNotice, setBkashUnavailableNotice] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<"cod" | "bkash">(
+    paymentConfig.codEnabled ? "cod" : paymentConfig.bkashEnabled ? "bkash" : "cod"
+  );
   const [err, setErr] = useState("");
+  const [recovery, setRecovery] = useState<RecoveryNotice | null>(null);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [pending, start] = useTransition();
+  const inFlightRef = useRef(false);
+  const paymentMethodRef = useRef<"cod" | "bkash">(paymentMethod);
   const set = (k: string, v: string | boolean) => setF((x) => ({ ...x, [k]: v }));
+
+  useEffect(() => {
+    paymentMethodRef.current = paymentMethod;
+  }, [paymentMethod]);
+
+  const syncLivePaymentMethods = useCallback(async () => {
+    try {
+      const res = await fetch("/api/payment/methods", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        bkashEnabled?: boolean;
+        codEnabled?: boolean;
+        codConfig?: PublicPaymentMethodsState["codConfig"];
+      } | null;
+      if (data?.success && typeof data.bkashEnabled === "boolean") {
+        const nextBkash = Boolean(data.bkashEnabled);
+        setPolledPayConfig((prev) => ({
+          ...(prev ?? paymentConfig),
+          bkashEnabled: nextBkash,
+          codEnabled: typeof data.codEnabled === "boolean" ? data.codEnabled : (prev ?? paymentConfig).codEnabled,
+          codConfig: data.codConfig ?? (prev ?? paymentConfig).codConfig,
+        }));
+        if (!nextBkash) {
+          if (paymentMethodRef.current === "bkash") {
+            setPaymentMethod("cod");
+            setBkashUnavailableNotice(true);
+          }
+        } else {
+          setBkashUnavailableNotice(false);
+        }
+      }
+    } catch {
+      // keep current SSR state on transient fetch error
+    }
+  }, [paymentConfig]);
+
+  const reconcilePendingAttempt = useCallback(async () => {
+    let stored: StoredPendingAttempt | null = null;
+    try {
+      const raw = sessionStorage.getItem(PENDING_BKASH_ATTEMPT_KEY);
+      if (!raw) return;
+      stored = JSON.parse(raw) as StoredPendingAttempt;
+    } catch {
+      return;
+    }
+    if (!stored?.paymentID || !stored?.attemptToken) {
+      try { sessionStorage.removeItem(PENDING_BKASH_ATTEMPT_KEY); } catch {}
+      return;
+    }
+    if (Date.now() - (stored.createdAt || 0) > 60 * 60 * 1000) {
+      try { sessionStorage.removeItem(PENDING_BKASH_ATTEMPT_KEY); } catch {}
+      return;
+    }
+
+    try {
+      const res = await fetch("/api/payment/bkash/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          attemptToken: stored.attemptToken,
+          paymentID: stored.paymentID,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        outcome?: string;
+        orderNumber?: string | null;
+        message?: string;
+      } | null;
+
+      if (!res.ok) {
+        if (res.status === 403 || res.status === 404) {
+          try { sessionStorage.removeItem(PENDING_BKASH_ATTEMPT_KEY); } catch {}
+        }
+        return;
+      }
+
+      if (data?.outcome === "completed" && data.orderNumber) {
+        try { sessionStorage.removeItem(PENDING_BKASH_ATTEMPT_KEY); } catch {}
+        if (buyNowMode) setBuyNow(null);
+        else clear();
+        router.replace(`/order-success/${encodeURIComponent(data.orderNumber)}?payment=bkash`);
+        return;
+      }
+
+      if (data?.outcome === "cancelled") {
+        try { sessionStorage.removeItem(PENDING_BKASH_ATTEMPT_KEY); } catch {}
+        setRecovery({
+          status: "cancelled",
+          paymentID: stored.paymentID,
+          attemptToken: stored.attemptToken,
+          message: "Your bKash payment was cancelled. No successful payment was recorded. Your items are still in your cart.",
+        });
+        return;
+      }
+
+      if (data?.outcome === "failed" || data?.outcome === "expired") {
+        try { sessionStorage.removeItem(PENDING_BKASH_ATTEMPT_KEY); } catch {}
+        setRecovery({
+          status: data.outcome,
+          paymentID: stored.paymentID,
+          attemptToken: stored.attemptToken,
+          message: data.message || "Your previous bKash session ended without payment. You can retry below.",
+        });
+        return;
+      }
+
+      setRecovery({
+        status: "pending",
+        paymentID: stored.paymentID,
+        attemptToken: stored.attemptToken,
+        message: "You returned from bKash before finishing payment. Click Resume / Retry bKash below.",
+      });
+    } catch {
+      setRecovery({
+        status: "pending",
+        paymentID: stored.paymentID,
+        attemptToken: stored.attemptToken,
+        message: "We saved your previous bKash attempt. Check status or retry your payment below.",
+      });
+    }
+  }, [buyNowMode, clear, router, setBuyNow]);
+
+  useEffect(() => {
+    void Promise.resolve().then(() => {
+      void syncLivePaymentMethods();
+      void reconcilePendingAttempt();
+    });
+    const handlePageShow = () => {
+      setRedirecting(false);
+      inFlightRef.current = false;
+      void syncLivePaymentMethods();
+      void reconcilePendingAttempt();
+    };
+    const handleFocus = () => {
+      void syncLivePaymentMethods();
+    };
+    window.addEventListener("pageshow", handlePageShow);
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      window.removeEventListener("pageshow", handlePageShow);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [reconcilePendingAttempt, syncLivePaymentMethods]);
+
+  async function retryFromRecovery() {
+    if (!recovery?.attemptToken || recoveryBusy || redirecting) return;
+    setRecoveryBusy(true);
+    setErr("");
+    try {
+      const res = await fetch("/api/payment/bkash/retry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          attemptToken: recovery.attemptToken,
+          paymentID: recovery.paymentID,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        bkashURL?: string;
+        attemptToken?: string;
+        paymentID?: string;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.success || !data.bkashURL || !data.paymentID) {
+        if (res.status === 403 || /unavailable|disabled/i.test(data?.error || "")) {
+          void syncLivePaymentMethods();
+          setPaymentMethod("cod");
+          setBkashUnavailableNotice(true);
+        }
+        setErr(data?.error || "Could not restart bKash payment. Please submit the checkout form below.");
+        return;
+      }
+      try {
+        sessionStorage.setItem(
+          PENDING_BKASH_ATTEMPT_KEY,
+          JSON.stringify({
+            attemptToken: data.attemptToken || recovery.attemptToken,
+            paymentID: data.paymentID,
+            createdAt: Date.now(),
+          })
+        );
+      } catch {}
+      setRedirecting(true);
+      window.location.assign(data.bkashURL);
+    } finally {
+      setRecoveryBusy(false);
+    }
+  }
 
   const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0);
   const zone = zones.find((z) => z.name === f.zone);
   const shipping = !zone ? 0 : zone.free_shipping_threshold != null && subtotal >= zone.free_shipping_threshold ? 0 : zone.rate;
-  const total = subtotal + shipping;
+  const codCfg = livePayConfig.codConfig;
+  const codFee =
+    paymentMethod === "cod" && codCfg.charge_enabled
+      ? codCfg.charge_type === "percentage"
+        ? Math.max(0, Math.round(((subtotal * codCfg.percentage_charge) / 100) * 100) / 100)
+        : Math.max(0, Number(codCfg.fixed_charge) || 0)
+      : 0;
+  const total = subtotal + shipping + codFee;
 
   function submit(e: React.FormEvent) {
-    e.preventDefault(); setErr("");
+    e.preventDefault();
+    if (inFlightRef.current || pending || redirecting) return;
+    setErr("");
+    if (paymentMethod === "bkash" && !livePayConfig.bkashEnabled) {
+      setPaymentMethod("cod");
+      setBkashUnavailableNotice(true);
+      setErr("bKash payment is currently unavailable. Please complete your order with Cash on Delivery.");
+      return;
+    }
+    inFlightRef.current = true;
+
+    const payload = {
+      items: items.map((i) => ({ productId: i.productId, variantId: i.variantId, qty: i.qty })),
+      name: `${f.first} ${f.last}`.trim(),
+      phone: f.phone,
+      email: f.email,
+      address: f.postal ? `${f.address}, ${f.postal}` : f.address,
+      city: f.city,
+      zone: f.zone,
+      notes: f.notes,
+      saveAddress: me ? f.save : false,
+      createAccount: !me && f.create,
+      password: f.password,
+    };
+
+    if (paymentMethod === "bkash") {
+      setRedirecting(true);
+      fetch("/api/payment/bkash/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, payment: "bkash" }),
+      })
+        .then(async (res) => {
+          const data = (await res.json().catch(() => null)) as {
+            success?: boolean;
+            bkashURL?: string;
+            attemptToken?: string;
+            paymentID?: string;
+            error?: string;
+          } | null;
+          if (!res.ok || !data?.success || !data?.bkashURL) {
+            if (res.status === 403 || /unavailable|disabled/i.test(data?.error || "")) {
+              void syncLivePaymentMethods();
+              setPaymentMethod("cod");
+              setBkashUnavailableNotice(true);
+            }
+            setErr(data?.error || "Unable to initiate bKash checkout. Please try again.");
+            setRedirecting(false);
+            inFlightRef.current = false;
+            window.scrollTo({ top: 0, behavior: "smooth" });
+            return;
+          }
+          // Preserve cart until payment is actually confirmed; store session marker for Browser Back recovery
+          try {
+            sessionStorage.setItem(
+              PENDING_BKASH_ATTEMPT_KEY,
+              JSON.stringify({
+                attemptToken: data.attemptToken,
+                paymentID: data.paymentID,
+                createdAt: Date.now(),
+              })
+            );
+          } catch {}
+          window.location.assign(data.bkashURL);
+        })
+        .catch(() => {
+          setErr("Network error while connecting to bKash. Please try again.");
+          setRedirecting(false);
+          inFlightRef.current = false;
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        });
+      return;
+    }
+
     start(async () => {
-      const r = await placeOrderAction({
-        items: items.map((i) => ({ productId: i.productId, variantId: i.variantId, qty: i.qty })),
-        name: `${f.first} ${f.last}`.trim(), phone: f.phone, email: f.email,
-        address: f.postal ? `${f.address}, ${f.postal}` : f.address, city: f.city, zone: f.zone, notes: f.notes,
-        payment: "cod", saveAddress: me ? f.save : false, createAccount: !me && f.create, password: f.password,
-      });
-      if ("error" in r) { setErr(r.error); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
-      if (buyNowMode) setBuyNow(null); else clear();
-      router.push(`/order-success/${r.orderNumber}`);
+      try {
+        const r = await placeOrderAction({
+          ...payload,
+          payment: "cod",
+        });
+        if ("error" in r) {
+          setErr(r.error);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          return;
+        }
+        if (buyNowMode) setBuyNow(null);
+        else clear();
+        router.push(`/order-success/${r.orderNumber}`);
+      } finally {
+        inFlightRef.current = false;
+      }
     });
   }
 
@@ -131,7 +477,7 @@ export default function CheckoutForm({ zones, addresses, me, buyNowMode }: {
         <div className={`grid transition-[grid-template-rows] duration-300 ease-out ${showSummary ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
           <div className="overflow-hidden">
             <div className="content-full px-4 sm:px-6 pb-5 pt-2">
-              <Summary items={items} subtotal={subtotal} shipping={shipping} total={total} />
+              <Summary items={items} subtotal={subtotal} shipping={shipping} codFee={codFee} total={total} />
             </div>
           </div>
         </div>
@@ -141,6 +487,45 @@ export default function CheckoutForm({ zones, addresses, me, buyNowMode }: {
         <div className="px-4 py-6 sm:px-6 sm:py-8 lg:flex lg:justify-end lg:pr-14 lg:pt-10">
           <form onSubmit={submit} className="w-full max-w-[520px] space-y-7 sm:space-y-9">
             {err && <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-xs sm:text-sm text-red-700">{err}</p>}
+
+            {recovery && (
+              <div
+                role="status"
+                className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs sm:text-sm text-amber-900 space-y-2.5"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle size={16} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
+                  <p className="leading-relaxed">{recovery.message}</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pl-6">
+                  {recovery.attemptToken && livePayConfig.bkashEnabled ? (
+                    <button
+                      type="button"
+                      onClick={retryFromRecovery}
+                      disabled={recoveryBusy || redirecting}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#E2136E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#CE1064] disabled:opacity-60"
+                    >
+                      <RefreshCw size={13} className={recoveryBusy ? "animate-spin" : ""} />
+                      {recoveryBusy ? "Checking…" : recovery.status === "pending" ? "Resume / Retry bKash" : "Retry bKash Payment"}
+                    </button>
+                  ) : !livePayConfig.bkashEnabled ? (
+                    <span className="text-xs font-medium text-amber-800">
+                      bKash payment is currently unavailable. Please use Cash on Delivery below.
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try { sessionStorage.removeItem(PENDING_BKASH_ATTEMPT_KEY); } catch {}
+                      setRecovery(null);
+                    }}
+                    className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100/50"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
 
             <section>
               <div className="mb-3 flex items-baseline justify-between">
@@ -211,18 +596,111 @@ export default function CheckoutForm({ zones, addresses, me, buyNowMode }: {
 
             <section>
               <h2 className="text-lg sm:text-xl font-semibold">Payment</h2>
-              <p className="mb-3 mt-1 flex items-center gap-1.5 text-xs sm:text-sm text-muted"><Lock size={13} /> All transactions are secure.</p>
-              <div className="overflow-hidden rounded-md border-2 border-brand">
-                <label className="flex items-center gap-2.5 bg-brand-50 px-3.5 py-3.5">
-                  <input type="radio" checked readOnly className="h-4 w-4 accent-[#0A3C2A]" />
-                  <span className="text-xs sm:text-sm font-semibold">Cash on Delivery (COD)</span>
-                </label>
-                <p className="border-t border-brand/20 bg-[#f7f9f8] px-3.5 py-3 text-xs sm:text-sm leading-relaxed text-ink/75">Pay with cash when your order is delivered. Please keep the exact amount ready.</p>
+              <p className="mb-3 mt-1 flex items-center gap-1.5 text-xs sm:text-sm text-muted">
+                <Lock size={13} /> All transactions are secure and encrypted.
+              </p>
+              {!livePayConfig.bkashEnabled && (bkashUnavailableNotice || !livePayConfig.codEnabled) && (
+                <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs sm:text-sm text-amber-900">
+                  bKash payment is currently unavailable.{livePayConfig.codEnabled ? " Switched to Cash on Delivery (COD)." : ""}
+                </p>
+              )}
+              <div className="space-y-3" role="radiogroup" aria-label="Payment method">
+                {livePayConfig.bkashEnabled && (
+                  <div
+                    className={`overflow-hidden rounded-lg border-2 transition-all duration-200 ${
+                      paymentMethod === "bkash"
+                        ? "border-[#E2136E] ring-2 ring-[#E2136E]/25 shadow-sm"
+                        : "border-[#E2136E]/85 hover:border-[#CE1064]"
+                    }`}
+                  >
+                    <label
+                      className={`group flex cursor-pointer items-center justify-between gap-3 bg-[#E2136E] px-4 py-3.5 text-white transition-all duration-200 select-none ${
+                        paymentMethod === "bkash"
+                          ? "hover:bg-[#D41167]"
+                          : "opacity-95 hover:bg-[#CE1064] hover:opacity-100"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <input
+                          type="radio"
+                          name="paymentMethod"
+                          value="bkash"
+                          checked={paymentMethod === "bkash"}
+                          onChange={() => setPaymentMethod("bkash")}
+                          className="sr-only"
+                        />
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
+                            paymentMethod === "bkash"
+                              ? "border-white bg-white text-[#E2136E]"
+                              : "border-white/80 bg-transparent group-hover:border-white"
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {paymentMethod === "bkash" && <Check size={11} strokeWidth={3} />}
+                        </span>
+                        <BkashBrandMark />
+                        <span className="text-sm sm:text-[15px] font-semibold tracking-tight text-white">
+                          bKash
+                        </span>
+                      </span>
+                      {paymentMethod === "bkash" && (
+                        <span className="shrink-0 rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-medium text-white">
+                          Selected
+                        </span>
+                      )}
+                    </label>
+                    {paymentMethod === "bkash" && (
+                      <div className="flex items-start gap-2 border-t border-[#E2136E]/15 bg-[#FFF7FA] px-4 py-3 text-xs sm:text-sm leading-relaxed text-ink/85">
+                        <ShieldCheck size={16} className="mt-0.5 shrink-0 text-[#E2136E]" aria-hidden="true" />
+                        <span>
+                          After clicking &ldquo;Pay with bKash&rdquo;, you will be redirected securely to bKash to complete your payment.
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {livePayConfig.codEnabled && (
+                  <div className={`overflow-hidden rounded-lg border-2 transition-colors ${paymentMethod === "cod" ? "border-brand bg-brand-50/40" : "border-[#d3d8d5] bg-white hover:border-brand/50"}`}>
+                    <label className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3.5">
+                      <span className="flex items-center gap-2.5">
+                        <input
+                          type="radio"
+                          name="paymentMethod"
+                          value="cod"
+                          checked={paymentMethod === "cod"}
+                          onChange={() => setPaymentMethod("cod")}
+                          className="h-4 w-4 accent-[#0A3C2A]"
+                        />
+                        <span className="text-sm sm:text-[15px] font-semibold text-ink">Cash on Delivery (COD)</span>
+                      </span>
+                      {codFee > 0 && (
+                        <span className="text-[11px] font-medium text-muted">+{money(codFee)} fee</span>
+                      )}
+                    </label>
+                    {paymentMethod === "cod" && (
+                      <p className="border-t border-brand/20 bg-[#f7f9f8] px-4 py-3 text-xs sm:text-sm leading-relaxed text-ink/75">
+                        Pay with cash when your order is delivered. Please keep the exact amount ready.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             </section>
 
-            <button disabled={pending} className="w-full rounded-md bg-brand py-3.5 sm:py-4 text-sm sm:text-base font-semibold text-white transition-all duration-200 hover:bg-brand-light active:scale-[.99] disabled:opacity-60 touch-manipulation shadow-sm">
-              {pending ? "Placing order…" : `Complete order · ${money(total)}`}
+            <button
+              type="submit"
+              disabled={pending || redirecting || (!livePayConfig.bkashEnabled && !livePayConfig.codEnabled)}
+              className="w-full rounded-md bg-brand py-3.5 sm:py-4 text-sm sm:text-base font-semibold text-white transition-all duration-200 hover:bg-brand-light active:scale-[.99] disabled:opacity-60 touch-manipulation shadow-sm"
+            >
+              {redirecting
+                ? "Redirecting to bKash…"
+                : pending
+                ? "Placing order…"
+                : paymentMethod === "bkash" && livePayConfig.bkashEnabled
+                ? `Pay with bKash · ${money(total)}`
+                : `Complete order · ${money(total)}`}
             </button>
 
             <footer className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-line pt-4 text-[11px] sm:text-xs text-brand">
@@ -236,7 +714,7 @@ export default function CheckoutForm({ zones, addresses, me, buyNowMode }: {
 
         <aside className="hidden border-l border-line bg-[#f8faf9] px-8 py-10 lg:block xl:px-14">
           <div className="sticky top-10 max-w-[460px]">
-            <Summary items={items} subtotal={subtotal} shipping={shipping} total={total} />
+            <Summary items={items} subtotal={subtotal} shipping={shipping} codFee={codFee} total={total} />
           </div>
         </aside>
       </div>

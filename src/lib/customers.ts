@@ -77,13 +77,58 @@ async function generateNextCustomerCode(): Promise<string> {
   return `CUST-${String(maxNum + 1).padStart(3, "0")}`;
 }
 
+export async function validateNewCustomerSignup(i: {
+  email?: string;
+  phone: string;
+  password?: string;
+}): Promise<{ error: string } | { passwordHash: string; email: string; phone: string }> {
+  const email = (i.email ?? "").trim().toLowerCase();
+  const phone = normPhone(i.phone);
+  const pw = i.password ?? "";
+  if (pw.length < 6) {
+    return { error: "Password must be at least 6 characters." };
+  }
+  if (email && !/^\S+@\S+\.\S+$/.test(email)) {
+    return { error: "Enter a valid email address." };
+  }
+  const variants = phoneVariants(phone);
+  if (variants.length > 0) {
+    const { data: phoneDup, error: phoneErr } = await db
+      .from("customers")
+      .select("id")
+      .in("phone", variants)
+      .limit(1);
+    if (phoneErr) {
+      return { error: "Unable to verify mobile number right now. Please try again." };
+    }
+    if (phoneDup?.length) {
+      return { error: "An account with this mobile number already exists. Please sign in." };
+    }
+  }
+  if (email) {
+    const { data: emailDup, error: emailErr } = await db
+      .from("customers")
+      .select("id")
+      .ilike("email", email)
+      .limit(1);
+    if (emailErr) {
+      return { error: "Unable to verify email right now. Please try again." };
+    }
+    if (emailDup?.length) {
+      return { error: "An account with this email already exists. Please sign in." };
+    }
+  }
+  return { passwordHash: hashPassword(pw), email, phone };
+}
+
 export async function createCustomer(i: {
   id?: string;
   first_name: string;
   last_name?: string;
   email?: string;
   phone: string;
-  password: string;
+  password?: string;
+  passwordHash?: string;
 }): Promise<{ error: string } | { id: string }> {
   const email = (i.email ?? "").trim().toLowerCase();
   const phone = normPhone(i.phone);
@@ -121,7 +166,7 @@ export async function createCustomer(i: {
     }
   }
 
-  const passwordHash = hashPassword(i.password);
+  const passwordHash = i.passwordHash || hashPassword(i.password ?? "");
   let code = await generateNextCustomerCode();
 
   for (let attempt = 0; attempt < 4; attempt++) {

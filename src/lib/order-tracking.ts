@@ -72,6 +72,14 @@ export type TrackedOrderViewModel = {
   net_order_total: number;
   invoice_number: string | null;
   verification_token: string | null;
+  payment_transaction?: {
+    transaction_id: string | null;
+    payment_id: string;
+    merchant_invoice_number: string;
+    payment_status: string;
+    refund_status: string | null;
+    refunded_amount: number | null;
+  } | null;
   total_items: number;
   primary_thumbnail: string | null;
   items: TrackedOrderItem[];
@@ -356,7 +364,7 @@ const TRACKED_ORDER_SELECT =
 
 export async function getTrackedOrder(
   orderNumber: string,
-  opts: { customerId?: string | null; verifyPhone?: (rawPhone: string) => boolean } = {}
+  opts: { customerId?: string | null; verifyPhone?: (rawPhone: string) => boolean; includeTransactionDetails?: boolean } = {}
 ): Promise<{ status: "ok"; order: TrackedOrderViewModel } | { status: "not_found" } | { status: "error"; message: string }> {
   const cleanNumber = orderNumber.trim().toUpperCase();
   if (!cleanNumber) return { status: "not_found" };
@@ -384,7 +392,7 @@ export async function getTrackedOrder(
 
     const orderId = String(raw.id);
 
-    const [shipRes, eventsRes, dispatchRes, zones] = await Promise.all([
+    const [shipRes, eventsRes, dispatchRes, zones, txRes] = await Promise.all([
       db
         .from("courier_shipments")
         .select("id,provider,consignment_id,tracking_code,tracking_url,status,courier_status,recipient_city,recipient_zone,created_at,updated_at")
@@ -402,7 +410,36 @@ export async function getTrackedOrder(
         .eq("order_id", orderId)
         .order("dispatched_at", { ascending: false }),
       getShippingZones().catch(() => []),
+      opts.includeTransactionDetails
+        ? db
+            .from("payment_transactions")
+            .select("transaction_id,payment_id,merchant_invoice_number,payment_status,refund_status,refunded_amount,created_at")
+            .eq("order_id", orderId)
+            .order("created_at", { ascending: false })
+            .limit(10)
+        : Promise.resolve({ data: null, error: null }),
     ]);
+
+    const txRows = Array.isArray(txRes?.data) ? (txRes.data as Record<string, unknown>[]) : [];
+    const preferredTx =
+      txRows.find((row) =>
+        ["completed", "partially_refunded", "refunded"].includes(String(row.payment_status || "").toLowerCase())
+      ) ??
+      txRows[0] ??
+      null;
+    const paymentTransaction = preferredTx
+      ? {
+          transaction_id: preferredTx.transaction_id ? String(preferredTx.transaction_id) : null,
+          payment_id: String(preferredTx.payment_id || ""),
+          merchant_invoice_number: String(preferredTx.merchant_invoice_number || ""),
+          payment_status: String(preferredTx.payment_status || "initiated"),
+          refund_status: preferredTx.refund_status ? String(preferredTx.refund_status) : null,
+          refunded_amount:
+            preferredTx.refunded_amount !== null && preferredTx.refunded_amount !== undefined
+              ? Number(preferredTx.refunded_amount)
+              : null,
+        }
+      : null;
 
     const latestShipment = (shipRes.data?.[0] ?? null) as CourierShipmentRow | null;
     const trackingEvents = (eventsRes.data ?? []) as CourierTrackingEventRow[];
@@ -447,6 +484,7 @@ export async function getTrackedOrder(
         net_order_total: Number(raw.net_order_total) || 0,
         invoice_number: raw.invoice_number ? String(raw.invoice_number) : null,
         verification_token: raw.verification_token ? String(raw.verification_token) : null,
+        payment_transaction: paymentTransaction,
         total_items: totalItems,
         primary_thumbnail: primaryThumbnail,
         items,
