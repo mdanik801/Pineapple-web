@@ -6,6 +6,7 @@ export default function CategoryImage({ src, alt, sizes }: { src: string | null;
   const [unavailable, setUnavailable] = useState(false);
   const imageSrc = !unavailable && src ? src : "/placeholder.svg";
   const isSvg = typeof imageSrc === "string" && imageSrc.toLowerCase().endsWith(".svg");
+  const isRemote = typeof imageSrc === "string" && /^https?:\/\//i.test(imageSrc);
 
   return (
     <Image
@@ -13,7 +14,7 @@ export default function CategoryImage({ src, alt, sizes }: { src: string | null;
       alt={alt || "Category image"}
       fill
       sizes={sizes}
-      unoptimized={isSvg}
+      unoptimized={isSvg || isRemote}
       draggable={false}
       onDragStart={(e) => e.preventDefault()}
       onError={() => setUnavailable(true)}

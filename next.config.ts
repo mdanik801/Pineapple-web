@@ -16,6 +16,9 @@ const nextConfig: NextConfig = {
     },
   },
   images: {
+    // Disable Vercel/Next image optimization pipeline for this deployment.
+    // Product/media assets are served from Supabase/public CDNs and the Vercel optimizer was returning 402 (OPTIMIZED_IMAGE_REQUEST_PAYMENT_REQUIRED), which broke images in production.
+    unoptimized: true,
     formats: ["image/avif", "image/webp"],
     deviceSizes: [360, 414, 640, 768, 828, 1080, 1200, 1536],
     imageSizes: [16, 32, 48, 64, 96, 128, 180, 256, 320],

@@ -25,7 +25,10 @@ export default function SmartImage({
 }) {
   const [error, setError] = useState(false);
   const url = !error && src ? src : "/placeholder.svg";
-  const unopt = typeof url === "string" && url.endsWith(".svg");
+  const isSvg = typeof url === "string" && url.toLowerCase().endsWith(".svg");
+  const isRemote = typeof url === "string" && /^https?:\/\//i.test(url);
+  // Remote images (Supabase/storage/CDN) are already optimized at source; bypass Next.js/Vercel image optimizer to avoid deployment 402 optimization-limit failures.
+  const unopt = isSvg || isRemote;
 
   return fill ? (
     <Image

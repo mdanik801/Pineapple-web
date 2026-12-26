@@ -37,7 +37,7 @@ export default async function Footer() {
                   width={220}
                   height={80}
                   priority
-                  unoptimized={logo.toLowerCase().endsWith(".svg")}
+                  unoptimized={logo.toLowerCase().endsWith(".svg") || /^https?:\/\//i.test(logo)}
                   className="h-full w-auto max-w-full object-contain"
                 />
               </span>
